@@ -1,0 +1,13 @@
+<resources>
+  <style name="Flow" parent="android:style/Theme.Material.NoActionBar">
+    <item name="android:windowShowWallpaper">true</item>
+    <item name="android:windowBackground">@android:color/transparent</item>
+    <item name="android:statusBarColor">@android:color/transparent</item>
+    <item name="android:navigationBarColor">@android:color/transparent</item>
+    <item name="android:windowNoTitle">true</item>
+    <item name="android:colorAccent">#ff7154</item>
+    <item name="android:fontFamily">sans</item>
+  </style>
+  <string name="settings">Flow settings</string>
+  <string name="home">Default launcher</string>
+</resources>
