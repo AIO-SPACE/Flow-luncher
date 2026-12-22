@@ -1,0 +1,8 @@
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+  <shortcut android:shortcutId="settings" android:icon="@drawable/ic_flow" android:shortcutShortLabel="@string/settings">
+    <intent android:action="dev.flowrust.SETTINGS" android:targetPackage="dev.flowrust.home" android:targetClass="dev.flowrust.Home"/>
+  </shortcut>
+  <shortcut android:shortcutId="home" android:icon="@drawable/ic_flow" android:shortcutShortLabel="@string/home">
+    <intent android:action="dev.flowrust.DEFAULT" android:targetPackage="dev.flowrust.home" android:targetClass="dev.flowrust.Home"/>
+  </shortcut>
+</shortcuts>
