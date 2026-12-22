@@ -1,0 +1,19 @@
+[package]
+name = "flowrust"
+version = "0.6.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib","rlib"]
+
+[dependencies]
+jni = { version = "=0.21.1", default-features = false }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+
+[profile.release]
+lto = true
+strip = "symbols"
+opt-level = "s"
+codegen-units = 1
