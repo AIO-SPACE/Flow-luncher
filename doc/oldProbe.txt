@@ -1,0 +1,2 @@
+INSTRUMENTATION_RESULT: result=visits=18 windows=18 lists=18 median_cpu_ms=142.70 median_predraw_ms=942.51 warm_cpu_ms=145.68 warm_predraw_ms=921.82
+INSTRUMENTATION_CODE: -1

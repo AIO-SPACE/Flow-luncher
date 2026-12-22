@@ -1,0 +1,2 @@
+INSTRUMENTATION_RESULT: checks=overview, catalog, fold, resize, commit, folder hold, extract, drawer, theme, settings, 175-entry scroll reversal
+INSTRUMENTATION_CODE: -1

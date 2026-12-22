@@ -1,0 +1,38 @@
+Resource	Property	Delay (ms)	Duration (ms)	Easing	Values
+all_apps_fastscroll_icon_anim	objectAnimator	0	225	default	valueTo=1.15,propertyName=scaleX
+all_apps_fastscroll_icon_anim	objectAnimator	0	225	default	valueTo=1.15,propertyName=scaleY
+all_apps_fastscroll_icon_anim	objectAnimator	0	275	default	valueTo=1,propertyName=scaleX
+all_apps_fastscroll_icon_anim	objectAnimator	0	275	default	valueTo=1,propertyName=scaleY
+all_apps_list_fastscroll_icon_anim	objectAnimator	0	225	default	valueTo=1.05,propertyName=scaleX
+all_apps_list_fastscroll_icon_anim	objectAnimator	0	225	default	valueTo=1.05,propertyName=scaleY
+all_apps_list_fastscroll_icon_anim	objectAnimator	0	275	default	valueTo=1,propertyName=scaleX
+all_apps_list_fastscroll_icon_anim	objectAnimator	0	275	default	valueTo=1,propertyName=scaleY
+alpha_activity_open_enter	alpha	0	150	default	fromAlpha=0.0,toAlpha=1.0
+alpha_activity_open_exit	alpha	0	150	default	fromAlpha=1.0,toAlpha=1.0
+ics_close_enter	alpha	200	300	@android:interpolator/decelerate_cubic	fromAlpha=0.0,toAlpha=1.0
+ics_close_enter	scale	200	300	@android:interpolator/decelerate_quint	pivotX=50.0%p,pivotY=50.0%p,fromXScale=0.95,toXScale=1.0,fromYScale=0.95,toYScale=1.0
+ics_close_exit	alpha	0	200	@android:interpolator/accelerate_cubic	fromAlpha=1.0,toAlpha=0.0
+ics_close_exit	alpha	0	500	default	fromAlpha=1.0,toAlpha=1.0
+ics_close_exit	scale	0	200	@android:interpolator/accelerate_quint	pivotX=50.0%p,pivotY=50.0%p,fromXScale=1.0,toXScale=1.2,fromYScale=1.0,toYScale=0.8
+ics_open_enter	alpha	300	300	@android:interpolator/decelerate_quad	fromAlpha=0.0,toAlpha=1.0
+ics_open_enter	scale	300	240	@android:interpolator/decelerate_quint	pivotX=50.0%p,pivotY=50.0%p,fromXScale=1.2,toXScale=1.0,fromYScale=0.8,toYScale=1.0
+ics_open_exit	alpha	0	200	@android:interpolator/decelerate_cubic	fromAlpha=1.0,toAlpha=0.0
+ics_open_exit	alpha	0	540	default	fromAlpha=1.0,toAlpha=1.0
+ics_open_exit	scale	0	300	@android:interpolator/decelerate_quint	pivotX=50.0%p,pivotY=50.0%p,fromXScale=1.0,toXScale=0.95,fromYScale=1.0,toYScale=0.95
+jb_close_enter	alpha	0	300	default	fromAlpha=1.0,toAlpha=1.0
+jb_close_exit	alpha	0	300	@android:interpolator/decelerate_cubic	fromAlpha=1.0,toAlpha=0.0
+jb_close_exit	scale	0	300	@android:interpolator/decelerate_cubic	pivotX=50.0%p,pivotY=50.0%p,fromXScale=1.0,toXScale=0.8,fromYScale=1.0,toYScale=0.8
+jb_open_enter	alpha	0	300	@android:interpolator/decelerate_cubic	fromAlpha=0.0,toAlpha=1.0
+jb_open_enter	scale	0	300	@android:interpolator/decelerate_cubic	pivotX=50.0%p,pivotY=50.0%p,fromXScale=0.8,toXScale=1.0,fromYScale=0.8,toYScale=1.0
+jb_open_exit	alpha	0	300	@android:interpolator/decelerate_quint	fromAlpha=1.0,toAlpha=0.0
+slide_close_enter	alpha	0	300	@android:anim/accelerate_interpolator	fromAlpha=0.5,toAlpha=1.0
+slide_close_enter	scale	0	300	default	pivotX=50.0%,pivotY=50.0%,fromXScale=0.9,toXScale=1.0,fromYScale=0.9,toYScale=1.0
+slide_close_exit	translate	0	300	default	fromXDelta=0.0,toXDelta=100.0%
+slide_open_enter	translate	0	300	default	fromXDelta=100.0%,toXDelta=0.0
+slide_open_exit	alpha	0	300	@android:anim/accelerate_interpolator	fromAlpha=1.0,toAlpha=0.5
+slide_open_exit	scale	0	300	default	pivotX=50.0%,pivotY=50.0%,fromXScale=1.0,toXScale=0.9,fromYScale=1.0,toYScale=0.9
+slide_up_close_enter	alpha	0	225	default	
+slide_up_close_exit	translate	0	225	@android:interpolator/accelerate_quad	fromYDelta=0.0,toYDelta=109.99756%
+slide_up_open_enter	alpha	100	167	@interpolator/decelerate_quart	fromAlpha=0.0,toAlpha=1.0
+slide_up_open_enter	translate	100	417	@android:interpolator/decelerate_quint	fromYDelta=109.99756%,toYDelta=0.0
+slide_up_open_exit	alpha	0	417	default	
