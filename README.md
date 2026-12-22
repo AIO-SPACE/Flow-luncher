@@ -1,6 +1,7 @@
 # Flow Rust 0.6.0
 
-Flow is an independent Android home app. Rust handles layout, collisions, search, drawer measurements, gesture decisions, settings and backups. Java connects the engine to Android views, launchable apps and system widgets. It runs without Nova installed. See [reference analysis](docs/Reference.md), [feature coverage](docs/Coverage.md) and [verification](docs/Verification.md) for the scope and test evidence.
+Flow is an independent Android home app. Rust handles layout, collisions, search, drawer measurements, gesture decisions, settings and backups. Java connects the engine to Android views, launchable apps and system widgets. 
+See [reference analysis](docs/Reference.md), [feature coverage](docs/Coverage.md) and [verification](docs/Verification.md) for the scope and test evidence.
 
 ## Install or update
 
