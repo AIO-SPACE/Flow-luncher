@@ -85,6 +85,15 @@ public class InteractionProbe extends Instrumentation {
   void fixture() {
     original = a.state.toString();
     check(!a.store.contains("recovery"), "Layout recovery unexpectedly used");
+    check(a.performance != null, "Adaptive performance policy was not initialized");
+    check(!a.studio.scanning, "Widget provider discovery should be lazy at launcher startup");
+    long beforeBatch = a.state.optLong("revision", 0);
+    check(
+        a.changeBatch(
+            new Object[] {"op", "set", "key", "gestureSensitivity", "value", 110},
+            new Object[] {"op", "set", "key", "overscrollIntensity", "value", 115}),
+        "Atomic settings batch");
+    check(a.state.optLong("revision", 0) == beforeBatch + 1, "Batch must publish one revision");
     ArrayList<String> names = new ArrayList<>(a.apps.keySet());
     check(names.size() > 4, "Install more launcher activities");
     check(a.apply("op", "reset", "seed", a.seed()), "Seed");
@@ -110,6 +119,43 @@ public class InteractionProbe extends Instrumentation {
     widget = last();
     a.page = 0;
     a.render();
+    View retainedWidget = a.itemView(widget);
+    check(retainedWidget instanceof WidgetFrame, "Widget frame mounted");
+    check(a.change("op", "rename", "id", folder, "title", "Tools 0.7"), "Incremental rename");
+    check(a.itemView(widget) == retainedWidget, "Unchanged widget wrapper must remain attached");
+    typedMove();
+  }
+
+  void typedMove() {
+    JSONArray items = a.state.optJSONArray("items");
+    for (int i = 0; items != null && i < items.length(); i++) {
+      JSONObject item = items.optJSONObject(i);
+      if (item == null || item.optInt("page") != a.page
+          || "!folder".equals(item.optString("key"))
+          || item.optString("key").startsWith("!widget:")
+          || item.optString("key").startsWith("!")) continue;
+      int id = item.optInt("id"), page = item.optInt("page");
+      int width = item.optInt("w", 1), height = item.optInt("h", 1);
+      int cols = a.grid.c, rows = a.grid.r;
+      for (int row = 0; row <= rows - height; row++) {
+        for (int col = 0; col <= cols - width; col++) {
+          JSONObject preview = a.call(
+              "op", "preview", "id", id, "page", page,
+              "col", col + width * .5, "row", row + height * .5,
+              "w", width, "h", height);
+          int x = preview.optInt("x"), y = preview.optInt("y");
+          if (!"free".equals(preview.optString("kind"))
+              || (x == item.optInt("x") && y == item.optInt("y"))) continue;
+          long revision = a.state.optLong("revision", 0);
+          check(a.moveDelta(id, page, x, y), "Typed workspace move");
+          check(a.state.optLong("revision", 0) == revision + 1, "Typed move revision");
+          check(a.item(id).optInt("x") == x && a.item(id).optInt("y") == y,
+              "Typed move committed coordinates");
+          return;
+        }
+      }
+    }
+    throw new AssertionError("No free cell found for typed move probe");
   }
 
   @Override
@@ -199,8 +245,13 @@ public class InteractionProbe extends Instrumentation {
                   "Search field stretched");
               check(
                   a.resize.draft.optInt("w") == 4 && a.resize.draft.optInt("h") == 2, "Both axes");
+              long revision = a.state.optLong("revision", 0);
+              View retainedWidget = a.itemView(widget);
               a.resize.finish(true);
               check(a.item(widget).optInt("w") == 4, "Size commit");
+              check(a.state.optLong("revision", 0) == revision + 1, "Typed resize revision");
+              check(a.itemView(widget) == retainedWidget, "Resize retains widget host view");
+              check(!a.dirtyLayout, "Resize reconciliation clears dirty layout state");
               a.folders.open(a.item(folder));
             });
       } else ui(() -> a.folders.open(a.item(folder)));
@@ -333,8 +384,8 @@ public class InteractionProbe extends Instrumentation {
       settle();
       out.putString(
           "checks",
-          "overview, catalog, fold, resize, commit, folder hold, extract, drawer, theme, settings,"
-              + " 175-entry scroll reversal");
+          "performance lifecycle, atomic batch, overview, catalog, fold, resize, commit, folder hold,"
+              + " extract, drawer, theme, settings, 175-entry scroll reversal");
       status = Activity.RESULT_OK;
     } catch (Throwable t) {
       out.putString("failure", android.util.Log.getStackTraceString(t));
