@@ -125,6 +125,7 @@ public class Home extends Activity {
 
   boolean change(Object... args) {
     JSONObject oldPrefs = p;
+    JSONArray oldItems = state == null ? null : state.optJSONArray("items");
     JSONObject oldNames = state == null ? null : state.optJSONObject("names");
     JSONObject oldIcons = state == null ? null : state.optJSONObject("icons");
     String oldPack = state == null ? "" : state.optString("pack");
@@ -145,12 +146,19 @@ public class Home extends Activity {
         && oldPack.equals(state.optString("pack"))
         && oldPages == pages()
         && oldPage == page
-        && oldDockPage == dockPage
-        && refreshItems()) {
-      motion.clear();
-      dirtyLayout = false;
-      return true;
-    } else render();
+        && oldDockPage == dockPage) {
+      JSONArray nextItems = state.optJSONArray("items");
+      if (oldItems != null && oldItems.similar(nextItems)) {
+        dirtyLayout = false;
+        return true;
+      }
+      if (refreshItems()) {
+        motion.clear();
+        dirtyLayout = false;
+        return true;
+      }
+    }
+    render();
     return true;
   }
 
@@ -897,11 +905,18 @@ public class Home extends Activity {
 
     int[] bounds(int idx) {
       JSONObject it = specs.get(idx);
-      if (preview != null && it.optInt("id") == editedId) return pixels(preview);
+      if (preview != null && it.optInt("id") == editedId)
+        return new int[] {
+          preview.optInt(0),
+          preview.optInt(1),
+          preview.optInt(2),
+          preview.optInt(3)
+        };
       return measuredRects == null || idx >= measuredRects.length ? null : measuredRects[idx];
     }
 
     int[] pixels(JSONArray box) {
+      if (box == null) return null;
       int width = measuredWidth, height = measuredHeight;
       return new int[] {
         (box.optInt(0) * width + c) / (2 * c),
