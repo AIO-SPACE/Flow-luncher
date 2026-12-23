@@ -425,3 +425,93 @@ fn v02_backup_preserves_preferences_and_migrates_dock_loop() {
         0
     );
 }
+
+#[test]
+fn versioned_snapshots_advance_only_on_committed_transactions() {
+    let e = &mut Engine::default();
+    let first = go(e, json!({"op":"snapshot"}));
+    assert_eq!(first["snapshotVersion"], 1);
+    assert_eq!(first["revision"], 0);
+    go(e, json!({"op":"add","key":"app.one","x":0}));
+    let second = go(e, json!({"op":"snapshot"}));
+    assert_eq!(second["revision"], 1);
+    assert_eq!(second["state"]["revision"], 1);
+    assert!(e.request(json!({"op":"move","id":999,"page":0}))["error"].is_string());
+    let third = go(e, json!({"op":"snapshot"}));
+    assert_eq!(third["revision"], 1);
+}
+
+#[test]
+fn legacy_state_without_revision_migrates_to_zero() {
+    let e = &mut Engine::default();
+    let mut state = go(e, json!({"op":"snapshot"}))["state"].clone();
+    state.as_object_mut().unwrap().remove("revision");
+    let restored = go(e, json!({"op":"restore","data":state.to_string()}));
+    assert_eq!(restored["state"]["revision"], 1);
+}
+
+#[test]
+fn read_projections_do_not_advance_state_revision() {
+    let e = &mut Engine::default();
+    go(e, json!({"op":"boot","seed":{"dock":["a","b"]}}));
+    let before = go(e, json!({"op":"snapshot"}));
+    let revision = before["revision"].as_u64().unwrap();
+    go(e, json!({"op":"query","q":"a"}));
+    go(e, json!({"op":"find","q":"a"}));
+    go(e, json!({"op":"drawer","capacity":8,"index":0}));
+    go(e, json!({"op":"drawerLayout","width":360,"label":13}));
+    go(e, json!({"op":"rectangles","page":0,"width":360,"height":720}));
+    go(e, json!({"op":"preview","page":0,"col":1,"row":1,"w":1,"h":1,"key":"c"}));
+    go(e, json!({"op":"backup"}));
+    let after = go(e, json!({"op":"snapshot"}));
+    assert_eq!(after["revision"], revision);
+    assert_eq!(after["state"], before["state"]);
+}
+
+#[test]
+fn typed_delta_uses_revision_guard_and_existing_validation() {
+    let e = &mut Engine::default();
+    go(e, json!({"op":"add","key":"a","page":0,"x":0,"y":0}));
+    let revision = go(e, json!({"op":"snapshot"}))["revision"].as_u64().unwrap();
+    let moved = e.delta(1, 1, 0, 4, 2, 0, 0, revision);
+    assert!(moved.get("error").is_none(), "{moved}");
+    assert_eq!(moved["state"]["items"][0]["x"], 4);
+    let stale = e.delta(1, 1, 0, 6, 2, 0, 0, revision);
+    assert_eq!(stale["error"], "Layout changed; refresh and retry");
+    assert_eq!(go(e, json!({"op":"snapshot"}))["state"]["items"][0]["x"], 4);
+}
+
+#[test]
+fn typed_resize_delta_reuses_widget_collision_validation() {
+    let e = &mut Engine::default();
+    go(e, json!({"op":"add","key":"!clock","page":0,"x":0,"y":0,"w":2,"h":2}));
+    go(e, json!({"op":"add","key":"app","page":0,"x":8,"y":0}));
+    let revision = go(e, json!({"op":"snapshot"}))["revision"].as_u64().unwrap();
+    let resized = e.delta(2, 1, 0, 0, 0, 3, 2, revision);
+    assert!(resized.get("error").is_none(), "{resized}");
+    assert_eq!(resized["state"]["items"][0]["w"], 3);
+    let revision = resized["revision"].as_u64().unwrap();
+    let rejected = e.delta(2, 1, 0, 0, 0, 99, 2, revision);
+    assert!(rejected["error"].is_string());
+    assert_eq!(go(e, json!({"op":"snapshot"}))["state"]["items"][0]["w"], 3);
+}
+
+#[test]
+fn engine_supports_shared_read_lock_requirements() {
+    fn assert_send_sync<T: Send + Sync>() {}
+    assert_send_sync::<Engine>();
+}
+
+
+#[test]
+fn typed_delta_rejects_unsupported_codes_without_mutation() {
+    let e = &mut Engine::default();
+    go(e, json!({"op":"add","key":"a","page":0,"x":0,"y":0}));
+    let before = go(e, json!({"op":"snapshot"}));
+    let revision = before["revision"].as_u64().unwrap();
+    let rejected = e.delta(99, 1, 0, 4, 2, 1, 1, revision);
+    assert_eq!(rejected["error"], "Unsupported delta operation");
+    let after = go(e, json!({"op":"snapshot"}));
+    assert_eq!(after["revision"], before["revision"]);
+    assert_eq!(after["state"], before["state"]);
+}
