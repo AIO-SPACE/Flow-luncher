@@ -1,4 +1,4 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.flowrust.home" android:versionCode="6" android:versionName="0.6.0">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.flowrust.home" android:versionCode="7" android:versionName="0.7.0">
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35" />
     <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES"/>
     <uses-permission android:name="android.permission.VIBRATE"/>
@@ -10,7 +10,7 @@
         <intent><action android:name="com.novalauncher.THEME"/></intent>
         <intent><action android:name="com.gau.go.launcherex.theme"/></intent>
     </queries>
-    <application android:enableOnBackInvokedCallback="false" android:icon="@drawable/ic_flow" android:label="Flow Rust 0.6" android:theme="@style/Flow" android:allowBackup="false" android:extractNativeLibs="false" android:usesCleartextTraffic="false">
+    <application android:enableOnBackInvokedCallback="false" android:icon="@drawable/ic_flow" android:label="Flow Rust 0.7" android:theme="@style/Flow" android:allowBackup="false" android:extractNativeLibs="false" android:usesCleartextTraffic="false">
         <activity android:name="dev.flowrust.Home" android:exported="true" android:launchMode="singleTask" android:stateNotNeeded="true" android:windowSoftInputMode="adjustResize" android:configChanges="orientation|screenSize|keyboardHidden|uiMode|screenLayout|smallestScreenSize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
