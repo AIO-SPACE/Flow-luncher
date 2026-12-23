@@ -1,6 +1,6 @@
 # Flow Rust controls
 
-The Rust engine exposes 123 preferences. The table shows fresh-install values.
+The generated table lists 133 user-facing preferences; two internal folder-grid settings are omitted. The table shows fresh-install values.
 
 |Section|Setting|Default|Choices|
 |---|---|---|---|
@@ -127,6 +127,16 @@ The Rust engine exposes 123 preferences. The table shows fresh-install values.
 |Motion & menus|Compact menu action|Add to folder|Add to folder, Widgets, Change icon, Swipe up action, Swipe down action|
 |Look & feel|Haptic style|Balanced|Subtle, Balanced, Firm|
 |Home screen|Blur widget while resizing|On|Off, On|
+|Motion & menus|Spring stiffness|Balanced|Soft, Balanced, Firm|
+|Motion & menus|Spring damping|Balanced|Light, Balanced, Strong|
+|Performance|Performance profile|Balanced|Efficiency, Balanced, Fluid, Visual, Adaptive, Custom|
+|Look & feel|Overlay background|Solid|Solid, Transparent, Blur|
+|Look & feel|Overlay opacity (%)|88|20 to 100|
+|Look & feel|Background blur intensity|18|0 to 40|
+|Motion & menus|Haptic strength|Balanced|Off, Subtle, Balanced, Strong|
+|Motion & menus|Gesture sensitivity (%)|100|60 to 160|
+|Motion & menus|Overscroll intensity (%)|100|0 to 200|
+|Motion & menus|Animation intensity (%)|100|0 to 150|
 
 ## Gesture assignments
 
