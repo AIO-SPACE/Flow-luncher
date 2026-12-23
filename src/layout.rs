@@ -55,6 +55,9 @@ pub struct Usage {
 #[derive(Clone, Serialize, Deserialize, Debug)]
 pub struct State {
     pub version: u8,
+    /// Monotonic transaction revision; serde default keeps older backups compatible.
+    #[serde(default)]
+    pub revision: u64,
     pub pages: i32,
     pub default_page: i32,
     pub items: Vec<Item>,
@@ -71,6 +74,7 @@ impl Default for State {
     fn default() -> Self {
         State {
             version: 1,
+            revision: 0,
             pages: 2,
             default_page: 0,
             items: vec![],
@@ -271,6 +275,9 @@ impl State {
             .enumerate()
         {
             if let Some(k) = v.as_str().filter(|k| !k.is_empty()) {
+                if self.items.iter().any(|item| item.page == -1 && item.key == k) {
+                    continue;
+                }
                 let mut i = Item::new(self.id(), k, -1);
                 i.x = 2 * n as i32;
                 self.items.push(i);
@@ -282,7 +289,9 @@ impl State {
             (strv(seed, "gallery"), 1, 4),
             (strv(seed, "market"), 4, 4),
         ] {
-            if !k.is_empty() {
+            if !k.is_empty()
+                && !self.items.iter().any(|item| item.page == 0 && item.key == k)
+            {
                 let mut i = Item::new(self.id(), k, 0);
                 i.x = x * 2;
                 i.y = y * 2;
@@ -290,6 +299,56 @@ impl State {
             }
         }
     }
+    /// Remove every persisted reference to an uninstalled package in one state transaction.
+    /// A component key is stored as `package/class`; app-specific gestures use `key@component`.
+    pub fn prune_package(&mut self, package: &str) -> Result<Value, String> {
+        let package = package.trim();
+        if package.is_empty() || package.len() > 255 || package.contains('/') {
+            return Err("Invalid package name".into());
+        }
+        let prefix = format!("{package}/");
+        let matches_component = |value: &str| value.starts_with(&prefix);
+        let before_items = self.items.len();
+        self.items.retain_mut(|item| {
+            if matches_component(&item.key) || matches_component(&item.provider) {
+                return false;
+            }
+            if item.key == "!folder" {
+                item.members.retain(|member| !matches_component(member));
+                return !item.members.is_empty();
+            }
+            true
+        });
+        let removed_items = before_items - self.items.len();
+        let before_hidden = self.hidden.len();
+        self.hidden.retain(|key| !matches_component(key));
+        let removed_hidden = before_hidden - self.hidden.len();
+        let before_names = self.names.len();
+        self.names.retain(|key, _| !matches_component(key));
+        let removed_names = before_names - self.names.len();
+        let before_icons = self.icons.len();
+        self.icons.retain(|key, _| !matches_component(key));
+        let removed_icons = before_icons - self.icons.len();
+        for members in self.groups.values_mut() {
+            members.retain(|key| !matches_component(key));
+        }
+        self.groups.retain(|_, members| !members.is_empty());
+        self.gestures.retain(|key, _| {
+            key.rsplit_once('@').map_or(true, |(_, component)| !matches_component(component))
+        });
+        let before_usage = self.usage.len();
+        self.usage.retain(|key, _| !matches_component(key));
+        let removed_usage = before_usage - self.usage.len();
+        Ok(json!({
+            "package": package,
+            "removedItems": removed_items,
+            "removedHidden": removed_hidden,
+            "removedNames": removed_names,
+            "removedIcons": removed_icons,
+            "removedUsage": removed_usage
+        }))
+    }
+
     pub fn alter(&mut self, r: &Value) -> Result<Value, String> {
         let op = strv(r, "op");
         let k = strv(r, "key");

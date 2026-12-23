@@ -1,16 +1,16 @@
 //! Projection of persistent launcher state into Android-facing UI models.
 use crate::{json, layout::State, num, strv, BTreeMap, Value};
 
-impl State {
-    /// Return contrasting tones for the current surface. System colors are supplied
-    /// by Android 12+ and have a deterministic fallback on older devices.
-    pub(super) fn palette(&self, r: &Value) -> Value {
+/// Pure palette projection. Android supplies the small preference snapshot and, on
+/// Android 12+, dynamic system colors; this avoids taking the persistent-state mutex
+/// for each surface palette during a render.
+pub(super) fn palette(r: &Value) -> Value {
         let slot = match strv(r, "area") {
-            "drawer" => self.get("drawerTone"),
-            "home" => self.get("homeTone"),
+            "drawer" => num(r, "drawerTone"),
+            "home" => num(r, "homeTone"),
             _ => 0,
         };
-        let idx = if slot == 0 { self.get("palette") } else { slot };
+        let idx = if slot == 0 { num(r, "palette") } else { slot };
         let dark = r["dark"] == true;
         let (mut base, mut raised, mut accent, mut deep, mut selected): (u32, u32, u32, u32, u32) =
             match (idx, dark) {
@@ -33,11 +33,13 @@ impl State {
             raised = color("raised");
             base = color("base");
         }
-        if self.get("theme") == 3 {
+        if num(r, "theme") == 3 {
             base = 0;
         }
         json!({"base":base,"surface":raised,"accent":accent,"deep":deep,"selection":selected})
-    }
+}
+
+impl State {
     pub(super) fn preset(&mut self, index: i32) -> Result<(), String> {
         let (palette, theme, shape, bar, mono, dim, dock) = match index {
             0 => (0, 0, 0, 0, 0, 12, 0),

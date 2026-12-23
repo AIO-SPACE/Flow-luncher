@@ -418,6 +418,18 @@ pub static SETTINGS: LazyLock<Vec<Setting>> = LazyLock::new(|| {
         "Subtle|Balanced|Firm"
     );
     flag!("Home screen", "resizeBlur", "Blur widget while resizing", 1);
+    // 0.7 motion controls are appended so every earlier backup remains a valid prefix.
+    menu!("Motion & menus", "springStiffness", "Spring stiffness", 1, "Soft|Balanced|Firm");
+    menu!("Motion & menus", "springDamping", "Spring damping", 1, "Light|Balanced|Strong");
+    // Visual and resource policies are shared across launcher-owned surfaces.
+    menu!("Performance", "performanceProfile", "Performance profile", 1, "Efficiency|Balanced|Fluid|Visual|Adaptive|Custom");
+    menu!("Look & feel", "surfaceMode", "Overlay background", 0, "Solid|Transparent|Blur");
+    numeric!("Look & feel", "surfaceOpacity", "Overlay opacity (%)", 88, 20, 100);
+    numeric!("Look & feel", "blurRadius", "Background blur intensity", 18, 0, 40);
+    menu!("Motion & menus", "hapticMode", "Haptic strength", 2, "Off|Subtle|Balanced|Strong");
+    numeric!("Motion & menus", "gestureSensitivity", "Gesture sensitivity (%)", 100, 60, 160);
+    numeric!("Motion & menus", "overscrollIntensity", "Overscroll intensity (%)", 100, 0, 200);
+    numeric!("Motion & menus", "animationIntensity", "Animation intensity (%)", 100, 0, 150);
     out
 });
 pub fn limit(k: &str, v: i32) -> bool {
