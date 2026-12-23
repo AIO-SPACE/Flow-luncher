@@ -32,7 +32,7 @@ dependencies = [
 
 [[package]]
 name = "flowrust"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "jni",
  "serde",

@@ -34,3 +34,4 @@ fi
 "$BT/apksigner" sign --ks "$KS" --ks-pass env:FLOW_PASSWORD --out build/FlowRust.apk build/aligned.apk
 "$BT/apksigner" verify --verbose build/FlowRust.apk
 "$BT/zipalign" -c -P 16 4 build/FlowRust.apk
+cp build/FlowRust.apk build/FlowRust-0.7.apk

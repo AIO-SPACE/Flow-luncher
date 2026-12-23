@@ -1,13 +1,16 @@
-# Flow Rust 0.6.0
+# Flow Rust 0.7.0
 
-Flow is an independent Android home app. Rust handles layout, collisions, search, drawer measurements, gesture decisions, settings and backups. Java connects the engine to Android views, launchable apps and system widgets. 
-See [reference analysis](docs/Reference.md), [feature coverage](docs/Coverage.md) and [verification](docs/Verification.md) for the scope and test evidence.
+Flow is an independent Android home app. Rust handles layout, collisions, search, drawer measurements, gesture decisions, settings and backups. Java connects the engine to Android views, launchable apps and system widgets. It runs without Nova installed. See [feature coverage](doc/Coverage.md), [verification](doc/Verification.md), and the new 0.7 development notes in `doc/` for scope and test evidence.
+
+## 0.7 development update
+
+This source snapshot starts from the supplied 0.6.0 project. The current 0.7 development increment adds cached workspace geometry, stable-ID in-place reconciliation for common mutations, local widget-resize previews with a final Rust transaction, atomic state batches and versioned revisions, stateless Rust hot-path projections, a shared spring scheduler for launcher motion, six performance profiles with FrameMetrics-based Adaptive sampling, centralized overlay blur/opacity policy, four haptic levels, deferred asynchronous app discovery, and transactional cleanup of uninstalled apps and widget-provider IDs. This is still a development source snapshot: not all roadmap items are implemented, Rust tests and Android compilation are pending, and no 0.7 APK is included. See `doc/CHANGELOG-0.7.md`, `doc/Architecture-0.7.md`, and `doc/Verification-0.7.md` for precise scope and gaps.
 
 ## Install or update
 
-Use Android 8 or later on an ARM64 phone or x86-64 emulator. Open **Flow Rust 0.6** to try it. To use it as your Home app, open **Flow → Select default launcher**. You can switch back in Android Settings.
+The uploaded 0.6 APK is the reference build; this development source ZIP does not include a built 0.7 APK. After building and verifying your own APK with the instructions below, use Android 8 or later on an ARM64 phone or x86-64 emulator. To use Flow as your Home app, open **Flow → Select default launcher**. You can switch back in Android Settings.
 
-Install the 0.6 APK over the supplied 0.5 build. They share the package `dev.flowrust.home` and development certificate. Keep the old installation in place to retain its private data and Android widget bindings. If you use 0.4 or earlier, export a Flow backup from that app and restore the JSON file in **Backup & restore**. Restoring replaces the current layout. The **Widgets → On home** list helps reconnect external providers after an import.
+The package remains `dev.flowrust.home`. Install a 0.7 APK over 0.6 only when it is signed with the same certificate. The source archive does not contain the supplied APK signing key, so a locally built development APK will normally require uninstalling the supplied build first; export a Flow backup before switching. Restoring replaces the current layout. The **Widgets → On home** list helps reconnect external providers after an import.
 
 ## Changes in 0.6
 
@@ -51,11 +54,15 @@ Install the 0.6 APK over the supplied 0.5 build. They share the package `dev.flo
 
 ## Other controls
 
-Long-press an empty area to preview pages and change themes. Double-tap empty space for settings. Drag icons together to make a folder. Choose **Search → Search bar layout** for text or compact controls. The search panel includes local results, recent and frequent apps, arithmetic and an optional handoff to a browser. The [controls catalog](docs/Controls.md) lists all 123 preferences and 14 gesture bindings.
+Long-press an empty area to preview pages and change themes. Double-tap empty space for settings. Drag icons together to make a folder. Choose **Search → Search bar layout** for text or compact controls. The search panel includes local results, recent and frequent apps, arithmetic and an optional handoff to a browser. The [controls catalog](doc/Controls.md) lists the current preferences and 14 gesture bindings.
+
+## Flow Rust 0.7 development status
+
+This is an in-progress 0.7 source snapshot, not a verified release APK. See [the current 0.7 coverage matrix](doc/Coverage.md), [remaining work and release gates](doc/Remaining-Work-0.7.md), and [verification record](doc/Verification-0.7.md) before building or installing it. The supplied 0.6 archive and APK remain the rollback baseline.
 
 ## Build from source
 
-The included Bash script targets Linux x86-64. The verified toolchain used Rust 1.89.0, OpenJDK 21, an Android SDK platform 35 jar, Android Build Tools 35.0.0, Android NDK r27c (27.2.12479018), and the zip utility. Cargo downloads pinned crates on the first build. No Gradle project, server, proprietary launcher APK or API key is required.
+The included Bash script targets Linux x86-64. The required toolchain is Rust 1.89.0, OpenJDK 17 or newer, an Android SDK platform 35 jar, Android Build Tools 35.0.0, Android NDK r27c (27.2.12479018), and the zip utility. Cargo downloads pinned crates on the first build. No Gradle project, server, proprietary launcher APK or API key is required.
 
 ```bash
 rustup toolchain install 1.89.0 --profile minimal
@@ -67,7 +74,7 @@ cargo test --locked
 bash build.sh
 ```
 
-The signed development APK is written to `build/FlowRust.apk`. The script verifies its signature and ZIP alignment. You may override `BUILD_TOOLS` and `ANDROID_JAR` for a custom SDK location. Use `bash build.sh native` to build just the two native libraries. To regenerate the options table, run `cargo run --quiet --locked --example catalog >docs/Controls.md`.
+The signed development APK is written to `build/FlowRust.apk` and copied to `build/FlowRust-0.7.apk`. The script verifies its signature and ZIP alignment. You may override `BUILD_TOOLS` and `ANDROID_JAR` for a custom SDK location. Use `bash build.sh native` to build just the two native libraries. To regenerate the options table, run `cargo run --quiet --locked --example catalog >doc/Controls.md`.
 
 The first build creates a local development keystore in `build/debug.jks`. The signing key for the supplied APK is excluded from this source distribution. Android treats a differently signed build as a separate signer. To switch from the supplied build to a self-built one, export your layout, switch back to your previous home app, uninstall the supplied build, then install your build and restore the layout. Keep your own signing key for updates. The script accepts `FLOW_KEYSTORE` and `FLOW_PASSWORD` from the environment.
 
@@ -77,13 +84,13 @@ The first build creates a local development keystore in `build/debug.jks`. The s
 |---|---|
 | src/lib.rs | JNI entry point, engine command dispatch, validation and backups |
 | src/layout.rs | Desktop, dock, folders, resizing, placements, collision checks and reflow |
-| src/surfaces.rs | Adaptive drawer dimensions, pull release thresholds, handle movement and constrained resize previews |
+| src/surfaces.rs | Adaptive drawer dimensions, pull release thresholds and Rust-validated resize constraints |
 | src/folders.rs | Folder geometry, membership rules, merge, unpack, order and validated styling overrides |
 | src/input.rs | Grid geometry, half-cell snapping, gesture recognition and page settling |
 | src/search.rs | Ranking, hidden apps, usage sorting, groups and app category tabs |
 | src/experience.rs | Palette resolution, theme presets, drag validation, widget filtering and calculator |
 | src/settings.rs | Preference schema, ranges, default gestures and actions |
-| android/java/dev/flowrust | Android Activity, views, menus, app discovery, icons, widget host, notification counts and platform shortcuts |
+| android/java/dev/flowrust | Android Activity, views, FlowMotion scheduler, menus, app discovery, icons, widget host, notification counts and platform shortcuts |
 | tests | Engine and interaction tests, including a 0.3 layout from an isolated Android emulator |
 | qa | Settings and touch interaction probes for a disposable emulator |
 | docs | Controls, implementation limits and test notes |
