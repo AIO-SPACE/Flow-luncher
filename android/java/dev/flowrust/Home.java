@@ -976,6 +976,7 @@ public class Home extends Activity {
         oldSpecs.put(id, specs.get(i));
       }
       ArrayList<JSONObject> next = new ArrayList<>();
+      ArrayList<View> nextViews = new ArrayList<>();
       JSONArray items = state.optJSONArray("items");
       for (int i = 0; i < items.length(); i++) {
         JSONObject item = items.optJSONObject(i);
@@ -985,18 +986,23 @@ public class Home extends Activity {
         JSONObject before = oldSpecs.get(id);
         if (view == null) {
           view = makeTile(item, which < 0);
-          addView(view);
         } else if (before == null || !before.similar(item)) {
           removeView(view);
           view = makeTile(item, which < 0);
-          addView(view);
         } else {
           view.setTag(item);
         }
         next.add(item);
-        bringChildToFront(view);
+        nextViews.add(view);
       }
       for (View removed : existing.values()) removeView(removed);
+      for (int i = 0; i < nextViews.size(); i++) {
+        View view = nextViews.get(i);
+        if (getChildCount() > i && getChildAt(i) == view) continue;
+        if (view.getParent() == this) removeView(view);
+        addView(view, i);
+      }
+      while (getChildCount() > nextViews.size()) removeViewAt(nextViews.size());
       specs.clear();
       specs.addAll(next);
       loadRects();
