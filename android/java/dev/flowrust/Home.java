@@ -124,6 +124,11 @@ public class Home extends Activity {
   }
 
   boolean change(Object... args) {
+    JSONObject oldPrefs = p;
+    JSONObject oldNames = state == null ? null : state.optJSONObject("names");
+    JSONObject oldIcons = state == null ? null : state.optJSONObject("icons");
+    String oldPack = state == null ? "" : state.optString("pack");
+    int oldPages = pages(), oldPage = page, oldDockPage = dockPage;
     if (!apply(args)) return false;
     if (preferences != null && preferences.showing()) {
       preferences.pendingRender = true;
@@ -131,7 +136,37 @@ public class Home extends Activity {
       colors();
       if (bg != oldBg || accent != oldAccent || card != oldCard) preferences.draw(preferences.area);
       else preferences.refresh();
+    } else if (oldPrefs != null
+        && oldPrefs.similar(p)
+        && oldNames != null
+        && oldNames.similar(state.optJSONObject("names"))
+        && oldIcons != null
+        && oldIcons.similar(state.optJSONObject("icons"))
+        && oldPack.equals(state.optString("pack"))
+        && oldPages == pages()
+        && oldPage == page
+        && oldDockPage == dockPage
+        && refreshItems()) {
+      motion.clear();
+      dirtyLayout = false;
+      return true;
     } else render();
+    return true;
+  }
+
+  boolean refreshItems() {
+    if (!ready
+        || grid == null
+        || desktop == null
+        || drawer.open
+        || studio.open
+        || finder.showing()
+        || folders.showing()
+        || quick.showing()
+        || resize != null
+        || preferences.showing()) return false;
+    grid.refreshItems();
+    if (dock != null) dock.refreshItems();
     return true;
   }
 
@@ -860,10 +895,20 @@ public class Home extends Activity {
     int editedId;
     JSONArray preview;
 
-    JSONArray bounds(int idx) {
+    int[] bounds(int idx) {
       JSONObject it = specs.get(idx);
-      if (preview != null && it.optInt("id") == editedId) return preview;
-      return rects.optJSONArray(it.optString("id"));
+      if (preview != null && it.optInt("id") == editedId) return pixels(preview);
+      return measuredRects == null || idx >= measuredRects.length ? null : measuredRects[idx];
+    }
+
+    int[] pixels(JSONArray box) {
+      int width = measuredWidth, height = measuredHeight;
+      return new int[] {
+        (box.optInt(0) * width + c) / (2 * c),
+        (box.optInt(1) * height + r) / (2 * r),
+        (box.optInt(2) * width + c) / (2 * c),
+        (box.optInt(3) * height + r) / (2 * r)
+      };
     }
 
     void preview(int id, JSONArray box) {
@@ -884,12 +929,16 @@ public class Home extends Activity {
           break;
         }
       oldWidth = -1;
+      measuredRects = null;
+      loadRects();
       preview(0, null);
     }
 
     int oldWidth = -1, oldHeight = -1;
     int which, c, r;
     ArrayList<JSONObject> specs = new ArrayList<>();
+    int[][] measuredRects;
+    int measuredWidth, measuredHeight;
 
     Cells(int which) {
       super(Home.this);
@@ -899,6 +948,7 @@ public class Home extends Activity {
       r = hot ? 1 : n("rows");
       int pad = hot ? 0 : dp(n("padding"));
       setPadding(pad, 0, pad, 0);
+      loadRects();
       setHapticFeedbackEnabled(false);
       setOnLongClickListener(
           v -> {
@@ -915,6 +965,58 @@ public class Home extends Activity {
         addView(v);
       }
       setOnDragListener((v, e) -> touch.drop(this, e));
+    }
+
+    void refreshItems() {
+      LinkedHashMap<Integer, View> existing = new LinkedHashMap<>();
+      HashMap<Integer, JSONObject> oldSpecs = new HashMap<>();
+      for (int i = 0; i < specs.size(); i++) {
+        int id = specs.get(i).optInt("id");
+        existing.put(id, getChildAt(i));
+        oldSpecs.put(id, specs.get(i));
+      }
+      ArrayList<JSONObject> next = new ArrayList<>();
+      JSONArray items = state.optJSONArray("items");
+      for (int i = 0; i < items.length(); i++) {
+        JSONObject item = items.optJSONObject(i);
+        if (item.optInt("page") != which) continue;
+        int id = item.optInt("id");
+        View view = existing.remove(id);
+        JSONObject before = oldSpecs.get(id);
+        if (view == null) {
+          view = makeTile(item, which < 0);
+          addView(view);
+        } else if (before == null || !before.similar(item)) {
+          removeView(view);
+          view = makeTile(item, which < 0);
+          addView(view);
+        } else {
+          view.setTag(item);
+        }
+        next.add(item);
+        bringChildToFront(view);
+      }
+      for (View removed : existing.values()) removeView(removed);
+      specs.clear();
+      specs.addAll(next);
+      loadRects();
+      oldWidth = -1;
+      measuredRects = null;
+      requestLayout();
+    }
+
+    void loadRects() {
+      // Cache Rust's cell-space geometry before measurement; only pixel mapping remains here.
+      rects =
+          call(
+              "op",
+              "rectangles",
+              "width",
+              2 * c,
+              "height",
+              2 * r,
+              "page",
+              which);
     }
 
     View makeTile(JSONObject it, boolean hot) {
@@ -968,22 +1070,17 @@ public class Home extends Activity {
       if (oldWidth != w || oldHeight != h) {
         oldWidth = w;
         oldHeight = h;
-        rects =
-            call(
-                "op",
-                "rectangles",
-                "width",
-                w - getPaddingLeft() - getPaddingRight(),
-                "height",
-                h,
-                "page",
-                which);
+        measuredWidth = w - getPaddingLeft() - getPaddingRight();
+        measuredHeight = h;
+        measuredRects = new int[specs.size()][];
+        for (int i = 0; i < specs.size(); i++)
+          measuredRects[i] = pixels(rects.optJSONArray(specs.get(i).optString("id")));
       }
       for (int j = 0; j < getChildCount(); j++) {
-        JSONArray box = bounds(j);
+        int[] box = bounds(j);
         if (box == null) continue;
         View child = getChildAt(j);
-        int height = box.optInt(3) - box.optInt(1);
+        int height = box[3] - box[1];
         if (child instanceof LinearLayout
             && ((LinearLayout) child).getChildCount() >= 1
             && ((LinearLayout) child).getChildAt(0) instanceof FrameLayout) {
@@ -999,7 +1096,7 @@ public class Home extends Activity {
                   Math.min(
                       height - reserve,
                       Math.min(
-                          box.optInt(2) - box.optInt(0),
+                          box[2] - box[0],
                           dp(n(which < 0 ? "dockSize" : "homeSize")))));
           icon.getLayoutParams().width = limit;
           icon.getLayoutParams().height = limit;
@@ -1008,19 +1105,19 @@ public class Home extends Activity {
         }
         getChildAt(j)
             .measure(
-                MeasureSpec.makeMeasureSpec(box.optInt(2) - box.optInt(0), MeasureSpec.EXACTLY),
-                MeasureSpec.makeMeasureSpec(box.optInt(3) - box.optInt(1), MeasureSpec.EXACTLY));
+                MeasureSpec.makeMeasureSpec(box[2] - box[0], MeasureSpec.EXACTLY),
+                MeasureSpec.makeMeasureSpec(box[3] - box[1], MeasureSpec.EXACTLY));
       }
     }
 
     @Override
     protected void onLayout(boolean changed, int l, int t, int right, int b) {
       for (int j = 0; j < getChildCount(); j++) {
-        JSONArray box = bounds(j);
+        int[] box = bounds(j);
         if (box == null) continue;
         int left = getPaddingLeft();
         getChildAt(j)
-            .layout(left + box.optInt(0), box.optInt(1), left + box.optInt(2), box.optInt(3));
+            .layout(left + box[0], box[1], left + box[2], box[3]);
       }
     }
 
