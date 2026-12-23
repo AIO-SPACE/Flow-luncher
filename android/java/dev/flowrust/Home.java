@@ -26,6 +26,8 @@ public class Home extends Activity {
   }
 
   static native String dispatch(String request);
+  static native String dispatchDelta(
+      int code, int id, int page, int x, int y, int w, int h, long expectedRevision);
 
   static final int F = -1, W = -2;
   static final String SELF = "dev.flowrust.home";
@@ -64,8 +66,18 @@ public class Home extends Activity {
   FrameLayout pageSlot, dockSlot;
   PageMarker marker;
   final Folders folders = new Folders(this);
+  final FlowMotion fme = new FlowMotion(this);
+  FlowPerformance performance;
   final PageMotion motion = new PageMotion(this);
-  boolean dirtyLayout, intercepted, resumedOnce;
+  boolean dirtyLayout, intercepted, resumedOnce, launcherCallbackRegistered, seedPending;
+  boolean catalogScanning, catalogLoaded;
+  // Catalog work runs off the UI thread. The generation is volatile for cheap loop checks;
+  // catalogLock also serializes the final Rust publish against starting/cancelling a scan.
+  volatile int catalogRequest;
+  final Object catalogLock = new Object();
+  HandlerThread catalogThread;
+  Handler catalogHandler;
+  long seedRevision;
   View origin;
   Panels panels;
   Drawer drawer;
@@ -125,28 +137,145 @@ public class Home extends Activity {
 
   boolean change(Object... args) {
     if (!apply(args)) return false;
+    String op = args.length > 1 ? String.valueOf(args[1]) : "";
+    finishChange(op);
+    return true;
+  }
+
+  /** Apply a compact, revision-checked delta without building a JSON request in Java. */
+  boolean applyDelta(int code, int id, int targetPage, int x, int y, int w, int h) {
+    try {
+      JSONObject result =
+          new JSONObject(
+              dispatchDelta(
+                  code, id, targetPage, x, y, w, h,
+                  state == null ? 0 : state.optLong("revision", 0)));
+      if (result.has("error")) {
+        say(result.optString("error"));
+        return false;
+      }
+      JSONObject committed = result.optJSONObject("state");
+      if (committed == null) return false;
+      state = committed;
+      p = state.optJSONObject("prefs");
+      store.edit().putString("layout", state.toString()).apply();
+      dirtyLayout = true;
+      return true;
+    } catch (Exception ex) {
+      android.util.Log.e("Flow", "Could not apply engine delta", ex);
+      say("Unable to apply this change");
+      return false;
+    }
+  }
+
+  boolean moveDelta(int id, int targetPage, int x, int y) {
+    if (!applyDelta(1, id, targetPage, x, y, 0, 0)) return false;
+    finishChange("move");
+    return true;
+  }
+
+  boolean resizeDelta(int id, int x, int y, int w, int h) {
+    if (!applyDelta(2, id, 0, x, y, w, h)) return false;
+    finishChange("resize");
+    return true;
+  }
+
+  /** Commit related State mutations through one JNI call and one Rust transaction. */
+  boolean changeBatch(Object[]... commands) {
+    if (commands == null || commands.length == 0 || commands.length > 64) return false;
+    try {
+      JSONArray operations = new JSONArray();
+      for (Object[] command : commands) operations.put(obj(command));
+      JSONObject result = call(
+          "op", "batch", "operations", operations,
+          "expectedRevision", state == null ? 0 : state.optLong("revision", 0));
+      JSONObject committed = result.optJSONObject("state");
+      if (committed == null) return false;
+      state = committed;
+      p = state.optJSONObject("prefs");
+      store.edit().putString("layout", state.toString()).apply();
+      dirtyLayout = true;
+      finishChange("batch");
+      return true;
+    } catch (Exception ex) {
+      android.util.Log.e("Flow", "Could not create batch transaction", ex);
+      say("Unable to apply these settings");
+      return false;
+    }
+  }
+
+  private void finishChange(String op) {
     if (preferences != null && preferences.showing()) {
       preferences.pendingRender = true;
       int oldBg = bg, oldAccent = accent, oldCard = card;
+      int oldDrawer = ui.drawer, oldDrawerDeep = ui.drawerDeep, oldDrawerAccent = ui.drawerAccent;
       colors();
-      if (bg != oldBg || accent != oldAccent || card != oldCard) preferences.draw(preferences.area);
+      if (bg != oldBg || accent != oldAccent || card != oldCard
+          || ui.drawer != oldDrawer || ui.drawerDeep != oldDrawerDeep
+          || ui.drawerAccent != oldDrawerAccent) preferences.draw(preferences.area);
       else preferences.refresh();
+      refreshPerformanceSurface();
+    } else if (isIncrementalWorkspaceOperation(op) && reconcileWorkspace()) {
+      // The Rust state was committed atomically. Retain views and widget hosts by stable ID.
+      dirtyLayout = false;
     } else render();
+  }
+
+  boolean isIncrementalWorkspaceOperation(String op) {
+    return op.equals("add") || op.equals("move") || op.equals("remove")
+        || op.equals("front") || op.equals("bulk") || op.equals("reorder")
+        || op.equals("rename") || op.equals("widgetStyle") || op.equals("resize")
+        || op.equals("prunePackage");
+  }
+
+  boolean reconcileWorkspace() {
+    if (!ready || grid == null || desktop == null || !grid.isAttachedToWindow()
+        || drawer.open || studio.open || finder.showing() || folders.showing()
+        || preferences.showing() || quick.showing() || resize != null) return false;
+    java.util.HashMap<Integer, CellEntry> reuse = new java.util.HashMap<>();
+    grid.cacheViews(reuse);
+    if (dock != null) dock.cacheViews(reuse);
+    grid.reconcile(reuse);
+    if (dock != null) dock.reconcile(reuse);
+    // Items removed from the committed Rust snapshot are the only views left in this map.
+    // Remove them after both surfaces reconcile so cross-surface moves can reuse their views.
+    for (CellEntry stale : reuse.values()) {
+      if (stale.view.getParent() instanceof ViewGroup)
+        ((ViewGroup) stale.view.getParent()).removeView(stale.view);
+      if (stale.view instanceof WidgetFrame) ((WidgetFrame) stale.view).detachContent();
+    }
+    motion.clearSpare();
+    grid.requestLayout();
+    if (dock != null) dock.requestLayout();
+    desktop.invalidate();
     return true;
+  }
+
+  static final class CellEntry {
+    final JSONObject spec;
+    final View view;
+    CellEntry(JSONObject item, View child) {
+      spec = item;
+      view = child;
+    }
   }
 
   int ms(int base) {
     if (on("reduce") || !android.animation.ValueAnimator.areAnimatorsEnabled()) return 0;
-    switch (n("speed")) {
-      case 0:
-        return Math.round(base * 1.35f);
-      case 2:
-        return Math.round(base * .67f);
-      case 3:
-        return 0;
-      default:
-        return base;
-    }
+    float profileScale = performance == null ? 1f : performance.motionScale();
+    float intensity = Math.max(0f, Math.min(1.5f, n("animationIntensity") / 100f));
+    if (profileScale == 0f || intensity == 0f) return 0;
+    float speed = new float[] {1.35f, 1f, .67f, 0f}[Math.max(0, Math.min(3, n("speed")))];
+    return Math.max(0, Math.round(base * speed * profileScale * intensity));
+  }
+
+  void refreshPerformanceSurface() {
+    if (!ready || performance == null) return;
+    if (drawer != null && drawer.open) drawer.refreshSurface();
+    if (folders != null && folders.showing()) folders.refreshSurface();
+    if (preferences != null && preferences.showing()) preferences.refreshSurface();
+    performance.syncFrameMetrics();
+    FlowEffects.refresh(this);
   }
 
   int folderOpt(JSONObject item, String key) {
@@ -160,6 +289,22 @@ public class Home extends Activity {
 
   boolean on(String k) {
     return n(k) != 0;
+  }
+
+  String gestureAction(String key, String app) {
+    JSONObject gestures = state.optJSONObject("gestures");
+    String specific = gestures == null ? "" : gestures.optString(key + "@" + app, "");
+    String generic = gestures == null ? "" : gestures.optString(key, "");
+    return call("op", "action", "key", key, "specific", specific, "generic", generic)
+        .optString("action", "!none");
+  }
+
+  JSONObject pageTarget(int current, int delta, boolean hot) {
+    // Page navigation is a pure calculation. Pass the committed settings so Rust can handle
+    // the hot gesture path without acquiring the persistent-state mutex.
+    return call(
+        "op", "page", "page", current, "delta", delta, "dock", hot,
+        "pages", pages(), "docks", n("docks"), "loop", n("loop"), "dockLoop", n("dockLoop"));
   }
 
   int pages() {
@@ -178,9 +323,9 @@ public class Home extends Activity {
   long lastPulse;
 
   void pulse(int kind) {
-    if (!ready || !on("vibrate") || root == null) return;
+    if (!ready || !on("vibrate") || n("hapticMode") == 0 || root == null) return;
     long now = SystemClock.uptimeMillis();
-    int style = n("feedback");
+    int style = Math.max(0, n("hapticMode") - 1);
     if (now - lastPulse < (kind == TICK ? (style == 0 ? 94 : 48) : 30)) return;
     int h = HapticFeedbackConstants.CLOCK_TICK;
     if (kind == HOLD)
@@ -287,34 +432,122 @@ public class Home extends Activity {
     return state.optJSONObject("names").optString(k, base);
   }
 
-  void scan() {
-    apps.clear();
-    names.clear();
-    JSONArray catalog = new JSONArray();
-    for (LauncherActivityInfo a :
-        launcher.getActivityList(null, android.os.Process.myUserHandle())) {
-      String key = a.getComponentName().flattenToString();
-      if (pkg(key).equals(SELF)) continue;
-      String name = a.getLabel().toString().trim();
-      apps.put(key, a);
-      names.put(key, name);
-      long update = a.getFirstInstallTime();
-      try {
-        update = pm.getPackageInfo(pkg(key), 0).lastUpdateTime;
-      } catch (Exception ignored) {
-      }
-      catalog.put(
-          obj(
-              "key",
-              key,
-              "name",
-              name,
-              "updated",
-              update,
-              "category",
-              a.getApplicationInfo().category));
+  /** Discover installed launch activities away from the UI thread. The workspace is already
+   * rendered from the persisted snapshot before this work starts. Older scans are discarded. */
+  void scanAsync(String packageName, boolean add) {
+    if (launcher == null || isFinishing()) return;
+    if (catalogThread == null) {
+      catalogThread = new HandlerThread("FlowAppCatalog");
+      catalogThread.start();
+      catalogHandler = new Handler(catalogThread.getLooper());
     }
-    call("op", "apps", "apps", catalog);
+    final int request;
+    synchronized (catalogLock) {
+      request = ++catalogRequest;
+      catalogScanning = true;
+    }
+    catalogHandler.post(() -> {
+      LinkedHashMap<String, LauncherActivityInfo> found = new LinkedHashMap<>();
+      HashMap<String, String> labels = new HashMap<>();
+      JSONArray catalog = new JSONArray();
+      boolean catalogComplete = true;
+      try {
+        for (LauncherActivityInfo info :
+            launcher.getActivityList(null, android.os.Process.myUserHandle())) {
+          if (request != catalogRequest) return;
+          String key = info.getComponentName().flattenToString();
+          if (pkg(key).equals(SELF)) continue;
+          String label;
+          try {
+            label = info.getLabel().toString().trim();
+          } catch (RuntimeException ex) {
+            label = info.getComponentName().getClassName();
+          }
+          found.put(key, info);
+          labels.put(key, label);
+          long update = info.getFirstInstallTime();
+          try {
+            update = pm.getPackageInfo(pkg(key), 0).lastUpdateTime;
+          } catch (Exception ignored) {
+          }
+          catalog.put(obj(
+              "key", key,
+              "name", label,
+              "updated", update,
+              "category", info.getApplicationInfo().category));
+        }
+      } catch (RuntimeException ex) {
+        catalogComplete = false;
+        android.util.Log.w("Flow", "App catalog scan failed", ex);
+      }
+      if (!catalogComplete || request != catalogRequest) {
+        if (request == catalogRequest) main.post(() -> {
+          if (request == catalogRequest) catalogScanning = false;
+        });
+        return;
+      }
+      String engineError = "";
+      synchronized (catalogLock) {
+        // Do not let an older scan publish after a newer scan has been requested.
+        if (request != catalogRequest) return;
+        try {
+          JSONObject response =
+              new JSONObject(dispatch(obj("op", "apps", "apps", catalog).toString()));
+          engineError = response.optString("error", "");
+        } catch (Exception ex) {
+          android.util.Log.e("Flow", "Could not update Rust app catalog", ex);
+          engineError = "App catalog update failed";
+        }
+      }
+      final String appError = engineError;
+      main.post(() -> {
+        if (!ready || request != catalogRequest || isFinishing()) return;
+        catalogScanning = false;
+        if (!appError.isEmpty()) {
+          say(appError);
+          return;
+        }
+        catalogLoaded = true;
+        apps.clear();
+        apps.putAll(found);
+        names.clear();
+        names.putAll(labels);
+        art.clear();
+        studio.invalidateCatalog();
+        if (seedPending) {
+          if (state.optLong("revision", 0) == seedRevision)
+            apply("op", "seed", "seed", seed());
+          seedPending = false;
+        }
+        if (add && on("autoadd") && !on("locked") && !packageName.isEmpty()) {
+          for (String key : apps.keySet()) {
+            if (pkg(key).equals(packageName)) {
+              if (!workspaceContains(key))
+                apply("op", "add", "key", key, "page", page, "auto", true);
+              break;
+            }
+          }
+        }
+        if (drawer.open) drawer.reload();
+        if (finder.showing()) finder.reload();
+        else if (!drawer.open) render();
+      });
+    });
+  }
+
+  boolean workspaceContains(String key) {
+    JSONArray items = state == null ? null : state.optJSONArray("items");
+    if (items == null) return false;
+    for (int i = 0; i < items.length(); i++) {
+      JSONObject item = items.optJSONObject(i);
+      if (item == null) continue;
+      if (key.equals(item.optString("key"))) return true;
+      JSONArray members = item.optJSONArray("members");
+      if (members != null)
+        for (int j = 0; j < members.length(); j++)
+          if (key.equals(members.optString(j))) return true;
+    }
+    return false;
   }
 
   String find(Intent intent, String... words) {
@@ -369,18 +602,7 @@ public class Home extends Activity {
       new LauncherApps.Callback() {
         void changed(String packageName, boolean add) {
           if (!ready) return;
-          scan();
-          art.clear();
-          studio.invalidateCatalog();
-          if (add && on("autoadd") && !on("locked"))
-            for (String k : apps.keySet())
-              if (pkg(k).equals(packageName)) {
-                apply("op", "add", "key", k, "page", page, "auto", true);
-                break;
-              }
-          if (drawer.open) drawer.reload();
-          if (finder.showing()) finder.reload();
-          else if (!drawer.open) render();
+          scanAsync(packageName == null ? "" : packageName, add);
         }
 
         public void onPackageAdded(String s, UserHandle u) {
@@ -388,7 +610,10 @@ public class Home extends Activity {
         }
 
         public void onPackageRemoved(String s, UserHandle u) {
-          if (ready) widgets.packageRemoved(s, u);
+          if (ready) {
+            widgets.packageRemoved(s, u);
+            change("op", "prunePackage", "package", s);
+          }
           changed(s, false);
         }
 
@@ -435,10 +660,14 @@ public class Home extends Activity {
     launcher = getSystemService(LauncherApps.class);
     store = getSharedPreferences("flow", 0);
     schema = call("op", "schema");
-    scan();
-    if (!apply("op", "boot", "data", store.getString("layout", ""), "seed", seed())) {
-      store.edit().putString("recovery", store.getString("layout", "")).apply();
-      apply("op", "reset", "seed", seed());
+    String savedLayout = store.getString("layout", "");
+    boolean seedAfterCatalog = savedLayout.isEmpty();
+    JSONObject emptySeed = obj(
+        "dock", new JSONArray(), "email", "", "gallery", "", "market", "");
+    if (!apply("op", "boot", "data", savedLayout, "seed", emptySeed)) {
+      store.edit().putString("recovery", savedLayout).apply();
+      apply("op", "reset", "seed", emptySeed);
+      seedAfterCatalog = true;
     }
     page = def();
     ui = new Ui(this);
@@ -451,7 +680,8 @@ public class Home extends Activity {
     preferences = new Preferences(this, panels);
     quick = new QuickMenu(this);
     widgets = new Widgets(this);
-    launcher.registerCallback(updates, main);
+    // Start device-aware quality policy only after Activity/window and surface owners exist.
+    performance = new FlowPerformance(this);
     Badges.refresh =
         () -> {
           main.removeCallbacks(debounce);
@@ -459,8 +689,10 @@ public class Home extends Activity {
         };
     ready = true;
     render();
-    main.postDelayed(studio::warm, 250);
     special(getIntent());
+    seedPending = seedAfterCatalog;
+    seedRevision = state.optLong("revision", 0);
+    scanAsync("", false);
   }
 
   void special(Intent i) {
@@ -504,11 +736,36 @@ public class Home extends Activity {
   @Override
   public void onStart() {
     super.onStart();
+    if (launcher != null && !launcherCallbackRegistered) {
+      try {
+        launcher.registerCallback(updates, main);
+        launcherCallbackRegistered = true;
+      } catch (RuntimeException ex) {
+        android.util.Log.w("Flow", "Package updates unavailable", ex);
+      }
+    }
     widgets.start();
+    if (ready && !catalogLoaded && !catalogScanning) scanAsync("", false);
   }
 
   @Override
   public void onStop() {
+    synchronized (catalogLock) {
+      if (catalogScanning) {
+        catalogRequest++;
+        if (catalogHandler != null) catalogHandler.removeCallbacksAndMessages(null);
+        catalogScanning = false;
+      }
+    }
+    if (launcherCallbackRegistered && launcher != null) {
+      try {
+        launcher.unregisterCallback(updates);
+      } catch (RuntimeException ex) {
+        android.util.Log.w("Flow", "Could not unregister package updates", ex);
+      } finally {
+        launcherCallbackRegistered = false;
+      }
+    }
     widgets.stop();
     super.onStop();
   }
@@ -517,6 +774,7 @@ public class Home extends Activity {
   public void onResume() {
     super.onResume();
     visible = true;
+    if (performance != null) performance.onResume();
     if (ready
         && !drawer.open
         && !studio.open
@@ -538,6 +796,8 @@ public class Home extends Activity {
   @Override
   public void onPause() {
     visible = false;
+    if (performance != null) performance.onPause();
+    motion.finish();
     if (folders.showing()) folders.clearDrag();
     quick.hide();
     if (resize != null) resize.finish(true);
@@ -548,23 +808,57 @@ public class Home extends Activity {
   public void onDestroy() {
     quick.hide();
     if (resize != null) resize.finish(false);
+    if (performance != null) performance.destroy();
+    FlowEffects.clearAll(this);
     ready = false;
     folders.hide();
     motion.clear();
+    fme.clear();
     finder.hide();
     art.destroy();
     studio.destroy();
     panels.close();
     preferences.close();
     Badges.refresh = null;
-    launcher.unregisterCallback(updates);
+    if (launcherCallbackRegistered && launcher != null) {
+      try {
+        launcher.unregisterCallback(updates);
+      } catch (RuntimeException ex) {
+        android.util.Log.w("Flow", "Could not unregister package updates", ex);
+      } finally {
+        launcherCallbackRegistered = false;
+      }
+    }
+    synchronized (catalogLock) {
+      catalogRequest++;
+      if (catalogHandler != null) catalogHandler.removeCallbacksAndMessages(null);
+    }
+    if (catalogThread != null) {
+      catalogThread.quitSafely();
+      catalogThread = null;
+      catalogHandler = null;
+    }
     main.removeCallbacksAndMessages(null);
     super.onDestroy();
   }
 
   @Override
+  public void onTrimMemory(int level) {
+    super.onTrimMemory(level);
+    if (performance != null) performance.onTrimMemory(level);
+  }
+
+  @Override
+  public void onLowMemory() {
+    super.onLowMemory();
+    if (performance != null)
+      performance.onTrimMemory(android.content.ComponentCallbacks2.TRIM_MEMORY_COMPLETE);
+  }
+
+  @Override
   public void onConfigurationChanged(Configuration c) {
     super.onConfigurationChanged(c);
+    if (performance != null) performance.onConfigurationChanged();
     if (ready) {
       studio.invalidateCatalog();
       art.clear();
@@ -643,7 +937,10 @@ public class Home extends Activity {
                 "system",
                 system,
                 "hour",
-                Calendar.getInstance().get(Calendar.HOUR_OF_DAY))
+                Calendar.getInstance().get(Calendar.HOUR_OF_DAY),
+                "theme", n("theme"),
+                "start", n("start"),
+                "end", n("end"))
             .optBoolean("dark");
     bg = n("theme") == 3 ? 0xff000000 : dark ? 0xff171719 : 0xfff8f7f6;
     card = dark ? 0xff28282d : 0xffffffff;
@@ -917,6 +1214,78 @@ public class Home extends Activity {
       setOnDragListener((v, e) -> touch.drop(this, e));
     }
 
+    void dispose() {
+      for (int i = 0; i < getChildCount(); i++) {
+        View child = getChildAt(i);
+        if (child instanceof WidgetFrame) ((WidgetFrame) child).detachContent();
+      }
+      removeAllViews();
+      specs.clear();
+    }
+
+    void cacheViews(java.util.Map<Integer, CellEntry> reuse) {
+      // Keep existing children attached while the new Rust snapshot is reconciled. This avoids
+      // detach/attach churn for unchanged icons and, especially, live AppWidgetHostViews.
+      for (int i = 0; i < specs.size() && i < getChildCount(); i++) {
+        JSONObject spec = specs.get(i);
+        reuse.put(spec.optInt("id"), new CellEntry(spec, getChildAt(i)));
+      }
+    }
+
+    boolean sameAppearance(JSONObject old, JSONObject next) {
+      String[] fields = {"key", "title", "members", "folder", "provider", "inset", "tint"};
+      for (String key : fields) {
+        Object a = old.opt(key), b = next.opt(key);
+        if (a == null ? b != null : !a.equals(b)) {
+          String left = a == null ? "" : a.toString();
+          String right = b == null ? "" : b.toString();
+          if (!left.equals(right)) return false;
+        }
+      }
+      return true;
+    }
+
+    void reconcile(java.util.Map<Integer, CellEntry> reuse) {
+      JSONArray items = state.optJSONArray("items");
+      boolean hot = which < 0;
+      ArrayList<JSONObject> nextSpecs = new ArrayList<>();
+      for (int i = 0; i < items.length(); i++) {
+        JSONObject next = items.optJSONObject(i);
+        if (next.optInt("page") != which) continue;
+        int id = next.optInt("id");
+        CellEntry previous = reuse.remove(id);
+        View tile;
+        if (previous != null && sameAppearance(previous.spec, next)) {
+          tile = previous.view;
+          tile.setTag(next);
+        } else {
+          if (previous != null) {
+            if (previous.view instanceof WidgetFrame)
+              ((WidgetFrame) previous.view).detachContent();
+            if (previous.view.getParent() instanceof ViewGroup)
+              ((ViewGroup) previous.view.getParent()).removeView(previous.view);
+          }
+          tile = makeTile(next, hot);
+        }
+        ViewParent parent = tile.getParent();
+        if (parent instanceof ViewGroup && parent != this)
+          ((ViewGroup) parent).removeView(tile);
+        int current = indexOfChild(tile);
+        if (current != i) {
+          if (current >= 0) removeViewAt(current);
+          addView(tile, Math.min(i, getChildCount()));
+        }
+        nextSpecs.add(next);
+      }
+      // Remove children no longer present on this page (normally already in the shared map).
+      while (getChildCount() > nextSpecs.size()) removeViewAt(getChildCount() - 1);
+      specs.clear();
+      specs.addAll(nextSpecs);
+      oldWidth = oldHeight = -1;
+      preview(0, null);
+      requestLayout();
+    }
+
     View makeTile(JSONObject it, boolean hot) {
       String k = it.optString("key");
       View v = widgets.view(it);
@@ -961,6 +1330,33 @@ public class Home extends Activity {
       return (w - getPaddingLeft() - getPaddingRight()) / (float) c;
     }
 
+    // Rectangles are a rendering projection of the Rust-owned half-cell layout.
+    // Compute and cache them in Java so Android measurement never crosses JNI.
+    JSONObject calculateRects(int width, int height) {
+      JSONObject result = new JSONObject();
+      for (JSONObject item : specs) {
+        int x = item.optInt("x"), y = item.optInt("y");
+        int right = x + item.optInt("w") * 2;
+        int bottom = y + item.optInt("h") * 2;
+        try {
+          result.put(
+              Integer.toString(item.optInt("id")),
+              new JSONArray()
+                  .put(edge(x, width, c))
+                  .put(edge(y, height, r))
+                  .put(edge(right, width, c))
+                  .put(edge(bottom, height, r)));
+        } catch (JSONException ex) {
+          throw new IllegalStateException("Could not cache workspace geometry", ex);
+        }
+      }
+      return result;
+    }
+
+    int edge(int units, int extent, int cells) {
+      return (int) (((long) units * extent + cells) / (2L * cells));
+    }
+
     @Override
     protected void onMeasure(int ws, int hs) {
       int w = MeasureSpec.getSize(ws), h = MeasureSpec.getSize(hs);
@@ -968,16 +1364,7 @@ public class Home extends Activity {
       if (oldWidth != w || oldHeight != h) {
         oldWidth = w;
         oldHeight = h;
-        rects =
-            call(
-                "op",
-                "rectangles",
-                "width",
-                w - getPaddingLeft() - getPaddingRight(),
-                "height",
-                h,
-                "page",
-                which);
+        rects = calculateRects(w - getPaddingLeft() - getPaddingRight(), h);
       }
       for (int j = 0; j < getChildCount(); j++) {
         JSONArray box = bounds(j);
@@ -1054,14 +1441,12 @@ public class Home extends Activity {
   }
 
   void step(int delta, boolean hot) {
-    int target =
-        call("op", "page", "page", hot ? dockPage : page, "delta", delta, "dock", hot)
-            .optInt("page");
+    int target = pageTarget(hot ? dockPage : page, delta, hot).optInt("page");
     go(target, hot, Integer.signum(delta));
   }
 
   void gesture(String key, String app) {
-    action(call("op", "action", "key", key, "app", app).optString("action", "!none"));
+    action(gestureAction(key, app));
   }
 
   boolean launch(Intent i) {

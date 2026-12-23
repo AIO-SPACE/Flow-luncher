@@ -31,6 +31,7 @@ final class Preferences {
   String area = "", query = "";
   boolean style;
   FrameLayout stage;
+  FlowMotion.Spring pageTransition;
 
   static final class Page {
     LinearLayout screen, rows;
@@ -60,6 +61,7 @@ final class Preferences {
     "Dock",
     "Look & feel",
     "Motion & menus",
+    "Performance",
     "Gestures & inputs",
     "Notification badges",
     "Backup & restore"
@@ -74,6 +76,7 @@ final class Preferences {
     "Change dock pages, spacing, and background",
     "Choose icons, typography, orientation, and night mode",
     "Animation speed, transitions and shortcut menus",
+    "Balance battery use, responsiveness and visual effects",
     "Assign taps, swipes, and two-finger gestures",
     "Choose a badge style, color, and position",
     "Save or restore your home screen and settings"
@@ -93,11 +96,13 @@ final class Preferences {
     if (dialog == null) return;
     Dialog old = dialog;
     dialog = null;
-    if (current != null) current.screen.animate().cancel();
+    if (pageTransition != null) pageTransition.cancel();
+    pageTransition = null;
     current = null;
     stage = null;
     cache.clear();
     parents.clear();
+    FlowEffects.clear(old.getWindow());
     old.dismiss();
     if (pendingRender && a.ready) a.render();
     pendingRender = false;
@@ -177,8 +182,11 @@ final class Preferences {
 
   void tintWindow() {
     Window w = dialog.getWindow();
-    w.setBackgroundDrawable(new ColorDrawable(a.bg));
-    stage.setBackgroundColor(a.bg);
+    int surface = FlowEffects.surfaceColor(a, a.bg);
+    w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+    stage.setBackgroundColor(Color.TRANSPARENT);
+    if (current != null) current.screen.setBackgroundColor(surface);
+    FlowEffects.configureWindow(a, w, FlowEffects.blurRequested(a));
     w.setStatusBarColor(a.bg);
     w.setNavigationBarColor(a.bg);
     if (Build.VERSION.SDK_INT >= 30) {
@@ -222,7 +230,8 @@ final class Preferences {
             .hideSoftInputFromWindow(previous.search.getWindowToken(), 0);
         previous.screen.requestFocus();
       }
-      previous.screen.animate().cancel();
+      if (pageTransition != null) pageTransition.cancel();
+      pageTransition = null;
     }
     area = name;
     Page page = cache.get(name);
@@ -234,7 +243,9 @@ final class Preferences {
     } else bind(page);
     final View in = page.screen;
     if (previous != null && previous != page) previous.screen.setVisibility(View.GONE);
-    in.animate().cancel();
+    if (pageTransition != null) pageTransition.cancel();
+    pageTransition = null;
+    in.setBackgroundColor(FlowEffects.surfaceColor(a, a.bg));
     in.setAlpha(1);
     in.setTranslationX(0);
     in.setScaleX(1);
@@ -249,30 +260,41 @@ final class Preferences {
       tintWindow();
     }
     int kind = a.n("screenMotion");
-    int ms = a.ms(dir > 0 ? 184 : 152);
-    if (dir != 0 && ms > 0 && kind != 3) {
+    int duration = dir > 0 ? 184 : 152;
+    if (dir != 0 && a.ms(duration) > 0 && kind != 3) {
       in.setAlpha(.56f);
-      if (kind == 0) in.setTranslationX(a.dp(22) * dir);
-      else if (kind == 2) {
-        float z = dir > 0 ? .925f : 1.045f;
-        in.setScaleX(z);
-        in.setScaleY(z);
-      }
-      in.animate()
-          .translationX(0)
-          .scaleX(1)
-          .scaleY(1)
-          .alpha(1)
-          .setDuration(ms)
-          .setInterpolator(new android.view.animation.PathInterpolator(.18f, 0, .16f, 1))
-          .start();
+      float startX = kind == 0 ? a.dp(22) * dir : 0f;
+      float startScale = kind == 2 ? (dir > 0 ? .925f : 1.045f) : 1f;
+      in.setTranslationX(startX);
+      in.setScaleX(startScale);
+      in.setScaleY(startScale);
+      pageTransition = a.fme.spring(
+          0f,
+          1f,
+          0f,
+          a.performance.springStiffness(),
+          a.performance.springDamping(),
+          value -> {
+            in.setTranslationX(startX * (1f - value));
+            float scale = startScale + (1f - startScale) * value;
+            in.setScaleX(scale);
+            in.setScaleY(scale);
+            in.setAlpha(.56f + .44f * value);
+          },
+          () -> {
+            pageTransition = null;
+            in.setTranslationX(0f);
+            in.setScaleX(1f);
+            in.setScaleY(1f);
+            in.setAlpha(1f);
+          });
     }
   }
 
   void buildPage(Page holder) {
     boolean root = top();
     LinearLayout screen = holder.screen = a.line(true);
-    screen.setBackgroundColor(a.bg);
+    screen.setBackgroundColor(FlowEffects.surfaceColor(a, a.bg));
     screen.setFocusableInTouchMode(true);
     LinearLayout titleBar = a.line(false);
     if (!root)
@@ -368,6 +390,11 @@ final class Preferences {
     cache.put(area, current);
   }
 
+  void refreshSurface() {
+    if (!showing()) return;
+    tintWindow();
+  }
+
   void refresh() {
     if (!showing()) return;
     invalidateOtherPages();
@@ -425,7 +452,7 @@ final class Preferences {
           () -> a.launch(new Intent(Settings.ACTION_HOME_SETTINGS)));
       row(
           "Flow Rust",
-          "Version 0.6.0",
+          "Version 0.7.0",
           () ->
               panels.show(
                   panels
@@ -458,7 +485,7 @@ final class Preferences {
       JSONObject d = defs.optJSONObject(i);
       if (!top() && !area.equals(d.optString("section"))) continue;
       String key = d.optString("key");
-      if (key.equals("folderRows") || key.equals("folderCols")) continue;
+      if (key.equals("folderRows") || key.equals("folderCols") || key.equals("feedback")) continue;
       if (key.equals("drawerCols") && a.on("adaptiveDrawer")) continue;
       int val = a.n(key);
       JSONArray choices = d.optJSONArray("options");
@@ -521,8 +548,11 @@ final class Preferences {
     JSONArray opts = d.optJSONArray("options");
     IntConsumer done =
         i -> {
-          if (k.equals("accent")) a.apply("op", "set", "key", "followAccent", "value", 0);
-          a.change("op", "set", "key", k, "value", i);
+          if (k.equals("accent")) {
+            a.changeBatch(
+                new Object[] {"op", "set", "key", "followAccent", "value", 0},
+                new Object[] {"op", "set", "key", k, "value", i});
+          } else a.change("op", "set", "key", k, "value", i);
         };
     if (k.equals("preview")) {
       a.folders.pickPreview(a.folders.sample(), false, done, null);

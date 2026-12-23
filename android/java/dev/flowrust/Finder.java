@@ -50,11 +50,12 @@ final class Finder {
       a.desktop.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
     tab = 0;
     overlay = new FrameLayout(a);
-    overlay.setBackgroundColor(0x600c1420);
+    overlay.setBackgroundColor(alpha(a.ui.scrim, 38));
+    FlowEffects.setBackdropOwner(a, "finder", FlowEffects.blurRequested(a));
     overlay.setOnClickListener(v -> hide());
     content = a.line(true);
     content.setGravity(android.view.Gravity.TOP);
-    content.setBackground(a.shape(a.bg, 21));
+    content.setBackground(a.shape(FlowEffects.surfaceColor(a, a.bg), 21));
     content.setClickable(true);
     content.setElevation(a.dp(7));
     FrameLayout.LayoutParams panel = new FrameLayout.LayoutParams(F, F);
@@ -88,13 +89,7 @@ final class Finder {
     a.root.addView(overlay, F, F);
     content.setAlpha(0f);
     content.setTranslationY(a.dp(16));
-    content
-        .animate()
-        .alpha(1f)
-        .translationY(0)
-        .setDuration(a.ms(185))
-        .setInterpolator(new PathInterpolator(.2f, .7f, .2f, 1f))
-        .start();
+    a.fme.to(content, 1f, content.getTranslationX(), 0f, 1f, 1f);
     reload();
     a.keyboard(input, true);
   }
@@ -104,6 +99,7 @@ final class Finder {
     a.quick.hide();
     a.keyboard(input, false);
     a.root.removeView(overlay);
+    FlowEffects.setBackdropOwner(a, "finder", false);
     overlay = null;
     input = null;
     adapter = null;

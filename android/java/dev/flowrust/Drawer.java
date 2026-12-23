@@ -26,6 +26,8 @@ final class Drawer {
   TextView hint;
   int iconPx;
   View closing;
+  FlowMotion.Spring transition;
+  float transitionProgress = 1f;
   int savedIndex;
   String savedGroup = "";
   int tint;
@@ -50,15 +52,22 @@ final class Drawer {
     close(false);
   }
 
+  void refreshSurface() {
+    if (open && panel != null) FlowEffects.panel(a, panel, a.ui.drawer, "drawer", 100);
+  }
+
   void dismiss() {
     close(true);
   }
 
   private void close(boolean animate) {
     if (closing != null) {
-      closing.animate().cancel();
+      if (transition != null) transition.cancel();
+      transition = null;
+      transitionProgress = 1f;
       a.root.removeView(closing);
       closing = null;
+      FlowEffects.setBackdropOwner(a, "drawer", false);
       if (!open) a.desktop.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
     }
     if (!open) return;
@@ -72,25 +81,21 @@ final class Drawer {
     focusTarget(-1);
     View old = panel;
     grid = null;
-    old.animate().cancel();
     int mode = a.n("drawerMotion");
     if (!animate || a.ms(150) == 0 || mode == 3 || old.getVisibility() != View.VISIBLE) {
+      if (transition != null) transition.cancel();
+      transition = null;
+      transitionProgress = 0f;
       a.root.removeView(old);
+      FlowEffects.setBackdropOwner(a, "drawer", false);
       return;
     }
     closing = old;
-    old.animate()
-        .alpha(0)
-        .translationY(mode == 0 ? Math.max(old.getTranslationY() + a.dp(65), a.height() * .38f) : 0)
-        .scaleX(mode == 2 ? .95f : 1f)
-        .scaleY(mode == 2 ? .95f : 1f)
-        .setDuration(a.ms(150))
-        .withEndAction(
-            () -> {
-              a.root.removeView(old);
-              if (closing == old) closing = null;
-            })
-        .start();
+    animatePanel(old, 0f, 150, mode, () -> {
+      a.root.removeView(old);
+      if (closing == old) closing = null;
+      FlowEffects.setBackdropOwner(a, "drawer", false);
+    });
   }
 
   void fit() {
@@ -129,22 +134,12 @@ final class Drawer {
     a.desktop.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
     panel.requestFocus();
     int motion = a.n("drawerMotion");
-    if (motion < 3 && a.ms(220) > 0) {
-      if (motion == 0) panel.setTranslationY(a.height() * .27f);
-      if (motion == 2) {
-        panel.setScaleX(.93f);
-        panel.setScaleY(.93f);
-      }
-      panel.setAlpha(0);
-      panel
-          .animate()
-          .alpha(1)
-          .translationY(0)
-          .scaleX(1)
-          .scaleY(1)
-          .setDuration(a.ms(220))
-          .setInterpolator(new android.view.animation.PathInterpolator(.2f, .7f, .2f, 1))
-          .start();
+    transitionProgress = 0f;
+    applyPanelMotion(panel, 0f, motion);
+    if (motion < 3 && a.ms(220) > 0) animatePanel(panel, 1f, 220, motion, null);
+    else {
+      transitionProgress = 1f;
+      applyPanelMotion(panel, 1f, motion);
     }
     LinearLayout search = a.line(false);
     search.setBackground(a.shape(a.ui.drawerDeep, 36));
@@ -154,7 +149,7 @@ final class Drawer {
           menu();
           return true;
         });
-    ImageView lens = a.ui.icon(R.drawable.ic_find, 0);
+    ImageView lens = a.ui.icon(R.drawable.ic_find, a.ui.drawerMuted);
     lens.setPadding(a.dp(14), a.dp(8), a.dp(6), a.dp(8));
     if (a.state.optJSONObject("groups").length() > 0) {
       lens.setContentDescription("Choose drawer group");
@@ -177,12 +172,12 @@ final class Drawer {
           });
     }
     search.addView(lens, a.dp(50), F);
-    hint = a.text("Search apps", 17, alpha(Color.WHITE, 75));
+    hint = a.text("Search apps", 17, a.ui.drawerMuted);
     hint.setSingleLine();
     hint.setEllipsize(TextUtils.TruncateAt.END);
     hint.setPadding(a.dp(14), 0, 0, 0);
     a.weight(search, hint);
-    more = a.ui.tool(R.drawable.ic_overflow, "Drawer options", alpha(Color.WHITE, 80), this::menu);
+    more = a.ui.tool(R.drawable.ic_overflow, "Drawer options", a.ui.drawerMuted, this::menu);
     search.addView(more, a.dp(44), F);
     LinearLayout.LayoutParams lp = a.ui.lp(F, a.dp(46), 16, 14, 16, 12);
     if (a.n("drawerSearch") == 0) panel.addView(search, lp);
@@ -193,6 +188,40 @@ final class Drawer {
     reload();
     if (a.on("remember") && grid != null && a.n("style") != 1) grid.setSelection(pos);
     if (a.on("keyboard")) a.finder.show();
+  }
+
+  void applyPanelMotion(View target, float value, int mode) {
+    float t = Math.max(0f, Math.min(1f, value));
+    transitionProgress = t;
+    target.setAlpha(t);
+    target.setTranslationY(mode == 0 ? (1f - t) * a.height() * .27f : 0f);
+    float scale = mode == 2 ? .93f + .07f * t : 1f;
+    target.setScaleX(scale);
+    target.setScaleY(scale);
+  }
+
+  void animatePanel(View target, float destination, int duration, int mode, Runnable end) {
+    float from = transition != null && transition.isRunning() ? transition.value() : transitionProgress;
+    float velocity = transition != null && transition.isRunning() ? transition.velocity() : 0f;
+    if (transition != null) transition.cancel();
+    transition = null;
+    if (a.ms(duration) == 0 || mode == 3) {
+      applyPanelMotion(target, destination, mode);
+      if (end != null) end.run();
+      return;
+    }
+    transition = a.fme.spring(
+        from,
+        destination,
+        velocity,
+        a.performance.springStiffness(),
+        a.performance.springDamping(),
+        value -> applyPanelMotion(target, value, mode),
+        () -> {
+          transition = null;
+          applyPanelMotion(target, destination, mode);
+          if (end != null) end.run();
+        });
   }
 
   int showCards(LinearLayout container) {
@@ -292,12 +321,7 @@ final class Drawer {
     if (grid == null || a.ms(170) == 0) return;
     grid.setTranslationX(sign * a.dp(40));
     grid.setAlpha(.45f);
-    grid.animate()
-        .translationX(0)
-        .alpha(1)
-        .setDuration(a.ms(170))
-        .setInterpolator(new android.view.animation.DecelerateInterpolator(1.7f))
-        .start();
+    a.fme.to(grid, 1f, 0f, grid.getTranslationY(), 1f, 1f);
   }
 
   View anchor(String key) {
@@ -338,12 +362,12 @@ final class Drawer {
     clearFocusIcon();
     focusedIcon = icon;
     float ratio = a.n("style") == 2 ? 1.05f : 1.15f;
-    icon.animate().scaleX(ratio).scaleY(ratio).setDuration(a.ms(225)).start();
+    a.fme.scale(icon, ratio, ratio);
   }
 
   void clearFocusIcon() {
     if (focusedIcon != null) {
-      focusedIcon.animate().scaleX(1).scaleY(1).setDuration(a.ms(275)).start();
+      a.fme.scale(focusedIcon, 1f, 1f);
       focusedIcon = null;
     }
   }
@@ -644,7 +668,7 @@ final class Drawer {
                 || e.getActionMasked() == MotionEvent.ACTION_CANCEL) {
               current = -1;
               focusTarget(-1);
-              bubble.animate().alpha(0).scaleX(.87f).scaleY(.87f).setDuration(a.ms(210)).start();
+              a.fme.to(bubble, 0f, bubble.getTranslationX(), bubble.getTranslationY(), .87f, .87f);
               return true;
             }
             int i =
@@ -656,7 +680,7 @@ final class Drawer {
               String letter = labels.get(i);
               bubble.setText(letter);
               bubble.setVisibility(View.VISIBLE);
-              bubble.animate().alpha(1).scaleX(1).scaleY(1).setDuration(a.ms(185)).start();
+              a.fme.to(bubble, 1f, bubble.getTranslationX(), bubble.getTranslationY(), 1f, 1f);
               seek.move(offsets.get(letter) / columns * pitch);
               focusTarget(offsets.get(letter));
               a.pulse(TICK);
@@ -678,7 +702,7 @@ final class Drawer {
     GridView list = grid;
     FrameLayout frame = new FrameLayout(a);
     frame.addView(list, F, F);
-    TextView bubble = a.ui.center("", 26, Color.WHITE);
+    TextView bubble = a.ui.center("", 26, a.ui.drawerInk);
     bubble.setBackground(a.shape(a.ui.drawerDeep, 32));
     bubble.setVisibility(View.INVISIBLE);
     FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(a.dp(60), a.dp(60), Gravity.RIGHT);
@@ -728,12 +752,8 @@ final class Drawer {
           held = false;
           focusTarget(-1);
           invalidate();
-          bubble
-              .animate()
-              .alpha(0)
-              .setDuration(a.ms(150))
-              .withEndAction(() -> bubble.setVisibility(INVISIBLE))
-              .start();
+          a.fme.to(bubble, 0f, bubble.getTranslationX(), bubble.getTranslationY(),
+              bubble.getScaleX(), bubble.getScaleY(), () -> bubble.setVisibility(INVISIBLE));
           return true;
         }
         held = true;
@@ -753,7 +773,7 @@ final class Drawer {
           a.pulse(TICK);
         }
         bubble.setTranslationY(Math.max(0, Math.min(getHeight() - a.dp(60), y - a.dp(12))));
-        bubble.animate().cancel();
+        a.fme.cancel(bubble);
         bubble.setVisibility(VISIBLE);
         bubble.setAlpha(1);
         invalidate();

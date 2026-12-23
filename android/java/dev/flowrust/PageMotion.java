@@ -1,8 +1,6 @@
 package dev.flowrust;
 
-import android.animation.*;
 import android.view.*;
-import android.view.animation.PathInterpolator;
 import android.widget.FrameLayout;
 import java.util.LinkedHashMap;
 import org.json.JSONObject;
@@ -13,9 +11,9 @@ final class PageMotion {
   final LinkedHashMap<Integer, Home.Cells> spare = new LinkedHashMap<>();
   Home.Cells out, in;
   FrameLayout host;
-  ValueAnimator settle;
+  FlowMotion.Spring settle;
   int dir, target, style, from;
-  float progress;
+  float progress, releaseVelocity;
   boolean dock, tracking, committing;
   VelocityTracker velocity;
 
@@ -25,7 +23,6 @@ final class PageMotion {
 
   void clear() {
     if (settle != null) {
-      settle.removeAllListeners();
       settle.cancel();
       settle = null;
     }
@@ -34,14 +31,19 @@ final class PageMotion {
       velocity = null;
     }
     tracking = false;
-    spare.clear();
+    clearSpare();
     in = out = null;
     host = null;
   }
 
   void finish() {
-    if (settle != null) settle.end();
+    if (settle != null) settle.finish();
     if (tracking) complete(false);
+  }
+
+  void clearSpare() {
+    for (Home.Cells cell : spare.values()) cell.dispose();
+    spare.clear();
   }
 
   Home.Cells obtain(int index) {
@@ -58,6 +60,7 @@ final class PageMotion {
     if (host == null) return false;
     dock = hot;
     target = dest;
+    releaseVelocity = 0;
     dir = sign < 0 ? -1 : 1;
     style = a.ms(100) == 0 ? 4 : a.n("effect");
     out = dock ? a.dock : a.grid;
@@ -77,15 +80,11 @@ final class PageMotion {
       boolean hot = onDock && a.n("docks") > 1;
       int delta = dx < 0 ? 1 : -1;
       if (!hot) {
-        String cmd =
-            a.call("op", "action", "key", dx < 0 ? "left" : "right", "app", app)
-                .optString("action");
+        String cmd = a.gestureAction(dx < 0 ? "left" : "right", app);
         if (!cmd.equals("!next") && !cmd.equals("!prev")) return false;
         if (!cmd.equals(dx < 0 ? "!next" : "!prev")) return false;
       }
-      int dest =
-          a.call("op", "page", "page", hot ? a.dockPage : a.page, "delta", delta, "dock", hot)
-              .optInt("page");
+      int dest = a.pageTarget(hot ? a.dockPage : a.page, delta, hot).optInt("page");
       if (!begin(dest, hot, delta)) return false;
       tracking = true;
       velocity = VelocityTracker.obtain();
@@ -107,6 +106,7 @@ final class PageMotion {
     tracking = false;
     JSONObject decision =
         a.call("op", "settlePage", "progress", progress, "velocity", v, "cancel", cancel);
+    releaseVelocity = v;
     animate(decision.optBoolean("commit"), decision.optInt("ms"));
   }
 
@@ -176,18 +176,21 @@ final class PageMotion {
       return;
     }
     committing = commit;
-    settle = ValueAnimator.ofFloat(progress, commit ? 1 : 0);
-    settle.setDuration(ms);
-    settle.setInterpolator(new PathInterpolator(.16f, .04f, .18f, 1));
-    settle.addUpdateListener(v -> frame((float) v.getAnimatedValue()));
-    settle.addListener(
-        new AnimatorListenerAdapter() {
-          public void onAnimationEnd(Animator value) {
-            settle = null;
-            complete(committing);
-          }
-        });
-    settle.start();
+    float speed = new float[] {0.78f, 1f, 1.36f, 1.8f}[a.n("speed")];
+    float stiffness = a.performance.springStiffness() * speed;
+    float damping = a.performance.springDamping();
+    settle =
+        a.fme.spring(
+            progress,
+            commit ? 1f : 0f,
+            releaseVelocity,
+            stiffness,
+            damping,
+            value -> frame(value),
+            () -> {
+              settle = null;
+              complete(committing);
+            });
   }
 
   void complete(boolean commit) {
@@ -200,7 +203,11 @@ final class PageMotion {
     host.removeView(drop);
     reset(out);
     reset(in);
-    if (spare.size() >= 2) spare.remove(spare.keySet().iterator().next());
+    if (spare.size() >= 2) {
+      Integer oldest = spare.keySet().iterator().next();
+      Home.Cells removed = spare.remove(oldest);
+      if (removed != null) removed.dispose();
+    }
     spare.put(drop.which, drop);
     if (commit) {
       if (dock) {

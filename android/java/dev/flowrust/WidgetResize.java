@@ -49,12 +49,13 @@ final class WidgetResize extends FrameLayout {
     target = a.itemView(id);
     setWillNotDraw(false);
     menu = a.line(false);
-    menu.setBackground(a.shape(0xf2323337, 15));
+    menu.setBackground(a.shape(a.card, 15));
     menu.setElevation(a.dp(6));
-    TextView remove = a.ui.center("Remove widget", 15, Color.WHITE);
+    TextView remove = a.ui.center("Remove widget", 15, a.ink);
     remove.setPadding(a.dp(15), 0, a.dp(2), 0);
     android.graphics.drawable.Drawable cancelIcon = a.getDrawable(R.drawable.ic_remove_circle);
     cancelIcon.setBounds(0, 0, a.dp(23), a.dp(23));
+    cancelIcon.setTint(a.muted);
     remove.setCompoundDrawables(cancelIcon, null, null, null);
     remove.setCompoundDrawablePadding(a.dp(9));
     remove.setSingleLine();
@@ -70,7 +71,7 @@ final class WidgetResize extends FrameLayout {
         a.ui.tool(
             R.drawable.ic_more_vert_24dp,
             "Widget options",
-            Color.WHITE,
+            a.muted,
             () -> {
               finish(true);
               JSONObject now = a.item(id);
@@ -88,11 +89,12 @@ final class WidgetResize extends FrameLayout {
 
   void open() {
     a.root.addView(this, F, F);
+    FlowEffects.setBackdropOwner(a, "widgetResize", FlowEffects.blurRequested(a));
     a.desktop.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
     requestFocus();
     if (a.ms(125) > 0) {
       setAlpha(0);
-      animate().alpha(1).setDuration(a.ms(125)).start();
+      a.fme.to(this, 1f, getTranslationX(), getTranslationY(), 1f, 1f);
     }
   }
 
@@ -157,7 +159,8 @@ final class WidgetResize extends FrameLayout {
       aperture.addRoundRect(frame, radius, radius, Path.Direction.CW);
       int mark = c.save();
       c.clipOutPath(aperture);
-      c.drawColor(0x57000000);
+      int dim = a.n("surfaceMode") == 0 ? 35 : 100 - a.n("surfaceOpacity");
+      c.drawColor(Home.alpha(Color.BLACK, dim));
       c.restoreToCount(mark);
     } else {
       ink.setStyle(Paint.Style.FILL);
@@ -241,29 +244,7 @@ final class WidgetResize extends FrameLayout {
     if (dx == oldX && dy == oldY) return;
     oldX = dx;
     oldY = dy;
-    JSONObject next =
-        a.call(
-            "op",
-            "adjust",
-            "id",
-            id,
-            "edge",
-            edges[edge],
-            "start",
-            start,
-            "dx",
-            dx,
-            "dy",
-            dy,
-            "minW",
-            minW,
-            "minH",
-            minH,
-            "maxW",
-            maxW,
-            "maxH",
-            maxH);
-    if (!next.has("w")) return;
+    JSONObject next = previewAdjust(edges[edge], dx, dy);
     boolean before = blocked;
     blocked = next.optBoolean("blocked");
     if (blocked && !before) a.pulse(BLOCK);
@@ -273,6 +254,125 @@ final class WidgetResize extends FrameLayout {
       if (!blocked) a.pulse(TICK);
     }
     invalidate();
+  }
+
+  JSONObject bounds(JSONObject source, int x, int y, int w, int h, boolean isBlocked) {
+    return Home.obj(
+        "id", source.optInt("id"),
+        "page", source.optInt("page"),
+        "x", x,
+        "y", y,
+        "w", w,
+        "h", h,
+        "key", source.optString("key"),
+        "blocked", isBlocked);
+  }
+
+  int clamp(int value, int low, int high) {
+    return Math.max(low, Math.min(high, value));
+  }
+
+  int limit(String key, int fallback, int low, int high) {
+    int requested =
+        "minW".equals(key) ? minW
+            : "minH".equals(key) ? minH
+            : "maxW".equals(key) ? maxW
+            : "maxH".equals(key) ? maxH
+            : fallback;
+    return clamp(requested, low, high);
+  }
+
+  boolean large(JSONObject item) {
+    String key = item.optString("key");
+    return key.equals("!clock")
+        || key.equals("!battery")
+        || key.equals("!date")
+        || key.equals("!pending")
+        || key.equals("!bar")
+        || key.startsWith("!widget:");
+  }
+
+  boolean free(int x, int y, int w, int h) {
+    if (w < 1 || h < 1 || w > grid.c || h > grid.r
+        || x < 0 || y < 0 || x > 2 * (grid.c - w) || y > 2 * (grid.r - h)) return false;
+    JSONArray items = a.state.optJSONArray("items");
+    if (items == null) return true;
+    int page = original.optInt("page");
+    boolean allowLargeOverlap = a.on("overlap");
+    for (int i = 0; i < items.length(); i++) {
+      JSONObject other = items.optJSONObject(i);
+      if (other == null || other.optInt("id") == id || other.optInt("page") != page) continue;
+      if (allowLargeOverlap && large(other)) continue;
+      int ox = other.optInt("x"), oy = other.optInt("y");
+      int ow = other.optInt("w"), oh = other.optInt("h");
+      if (x < ox + 2 * ow && x + 2 * w > ox
+          && y < oy + 2 * oh && y + 2 * h > oy) return false;
+    }
+    return true;
+  }
+
+  JSONObject previewAdjust(String edge, int dx, int dy) {
+    JSONObject base = start == null ? draft : start;
+    int x = base.optInt("x"), y = base.optInt("y");
+    int w = base.optInt("w"), h = base.optInt("h");
+    int cols = grid.c, rows = grid.r;
+    dx = clamp(dx, -48, 48);
+    dy = clamp(dy, -48, 48);
+    int nx = x, ny = y, nw = w, nh = h;
+    boolean isBlocked = false;
+
+    if ("move".equals(edge)) {
+      int step = a.on("half") ? 1 : 2;
+      nx = clamp(x + dx * step, 0, 2 * (cols - w));
+      ny = clamp(y + dy * step, 0, 2 * (rows - h));
+      if (!free(nx, ny, nw, nh)) {
+        nx = x;
+        ny = y;
+        isBlocked = true;
+      }
+    } else if ("corner".equals(edge)) {
+      int wantedW = clamp(w + dx, limit("minW", 1, 1, w), limit("maxW", cols, w, cols));
+      int wantedH = clamp(h + dy, limit("minH", 1, 1, h), limit("maxH", rows, h, rows));
+      nw = Math.min(w, wantedW);
+      nh = Math.min(h, wantedH);
+      for (int i = 0; i < Math.max(wantedW - nw, wantedH - nh); i++) {
+        if (nw < wantedW) {
+          if (free(nx, ny, nw + 1, nh)) nw++;
+        }
+        if (nh < wantedH) {
+          if (free(nx, ny, nw, nh + 1)) nh++;
+        }
+      }
+      isBlocked = nw != wantedW || nh != wantedH || wantedW != w + dx || wantedH != h + dy;
+    } else {
+      boolean horizontal = "left".equals(edge) || "right".equals(edge);
+      boolean leading = "left".equals(edge) || "top".equals(edge);
+      if (!horizontal && !leading && !"bottom".equals(edge))
+        return bounds(base, x, y, w, h, true);
+      int size = horizontal ? w : h;
+      int total = horizontal ? cols : rows;
+      int delta = horizontal ? dx : dy;
+      int minimum = horizontal ? limit("minW", 1, 1, size) : limit("minH", 1, 1, size);
+      int maximum = horizontal ? limit("maxW", total, size, total) : limit("maxH", total, size, total);
+      int wanted = clamp(size + (leading ? -delta : delta), minimum, maximum);
+      int direction = Integer.signum(wanted - size);
+      for (int i = 1; i <= Math.abs(wanted - size); i++) {
+        int span = size + i * direction;
+        int trialX = horizontal && leading ? x - 2 * i * direction : x;
+        int trialY = !horizontal && leading ? y - 2 * i * direction : y;
+        int trialW = horizontal ? span : w;
+        int trialH = horizontal ? h : span;
+        if (!free(trialX, trialY, trialW, trialH)) {
+          isBlocked = true;
+          break;
+        }
+        nx = trialX;
+        ny = trialY;
+        nw = trialW;
+        nh = trialH;
+      }
+    }
+    return bounds(base, nx, ny, nw, nh, isBlocked);
   }
 
   boolean same(JSONObject a, JSONObject b) {
@@ -383,21 +483,15 @@ final class WidgetResize extends FrameLayout {
     if (a.resize != this) return;
     soften(false);
     a.resize = null;
+    FlowEffects.setBackdropOwner(a, "widgetResize", false);
     a.root.removeView(this);
     a.desktop.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_AUTO);
     if (save && !same(original, draft) && a.item(id) != null)
-      a.apply(
-          "op",
-          "resize",
-          "id",
+      a.resizeDelta(
           id,
-          "x",
           draft.optInt("x"),
-          "y",
           draft.optInt("y"),
-          "w",
           draft.optInt("w"),
-          "h",
           draft.optInt("h"));
     grid.sync(id);
   }

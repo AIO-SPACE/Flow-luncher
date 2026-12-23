@@ -20,7 +20,7 @@ import org.json.*;
 
 final class Ui {
   final Home a;
-  int home, drawerDeep, drawer, drawerCard, drawerAccent, selection, deep;
+  int home, drawerDeep, drawer, drawerCard, drawerAccent, drawerInk, drawerMuted, selection, deep, scrim;
 
   Ui(Home host) {
     a = host;
@@ -31,7 +31,11 @@ final class Ui {
   }
 
   JSONObject palette(String area) {
-    if (Build.VERSION.SDK_INT < 31) return a.call("op", "palette", "area", area, "dark", a.dark);
+    if (Build.VERSION.SDK_INT < 31)
+      return a.call(
+          "op", "palette", "area", area, "dark", a.dark,
+          "palette", a.n("palette"), "homeTone", a.n("homeTone"),
+          "drawerTone", a.n("drawerTone"), "theme", a.n("theme"));
     boolean d = a.dark;
     return a.call(
         "op",
@@ -40,6 +44,10 @@ final class Ui {
         area,
         "dark",
         d,
+        "palette", a.n("palette"),
+        "homeTone", a.n("homeTone"),
+        "drawerTone", a.n("drawerTone"),
+        "theme", a.n("theme"),
         "dynamic",
         true,
         "base",
@@ -62,12 +70,17 @@ final class Ui {
     if (a.on("followAccent")) a.accent = argb(s, "accent");
     a.ink = a.dark ? 0xfff9f9ff : 0xff161b28;
     a.muted = a.dark ? 0xffc4c7da : 0xff505769;
+    // Semantic scrim token: retain a neutral dark veil in both themes while
+    // allowing light surfaces to avoid the blue-black tint used by the old overlay.
+    scrim = a.dark ? Color.BLACK : 0xff182033;
     deep = argb(h, "deep");
     home = argb(h, "accent");
     drawerDeep = argb(d, "deep");
     drawer = argb(d, "base");
     drawerCard = argb(d, "surface");
     drawerAccent = argb(d, "accent");
+    drawerInk = Color.luminance(drawerDeep) > .40f ? 0xff151a26 : 0xfff8f9ff;
+    drawerMuted = alpha(drawerInk, 74);
   }
 
   ImageView icon(int res, int color) {

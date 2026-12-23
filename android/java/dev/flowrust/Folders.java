@@ -26,7 +26,8 @@ final class Folders {
   GridView grid;
   TextView number;
   int page, cols, rows, pitch, ink, capacity, offset, id;
-  float dx, dy;
+  float dx, dy, transitionProgress = 1f;
+  FlowMotion.Spring transition;
   boolean horizontal, closing;
   ArrayList<String> keys;
   final Map<Integer, Integer> positions = new HashMap<>();
@@ -196,7 +197,7 @@ final class Folders {
     if (changed != null
         && changed.optString("key").equals("!folder")
         && (a.grid.refreshFolder(changed) || (a.dock != null && a.dock.refreshFolder(changed)))) {
-      a.motion.spare.clear();
+      a.motion.clearSpare();
       a.dirtyLayout = false;
     } else a.render();
     if (reopen && changed != null && changed.optString("key").equals("!folder"))
@@ -546,7 +547,7 @@ final class Folders {
     dx = cx - left - width * .5f;
     dy = cy - top - height * .5f;
     layer = new FrameLayout(a);
-    layer.setBackgroundColor(alpha(Color.BLACK, opt("folderDim")));
+    FlowEffects.panel(a, layer, a.ui.scrim, "folder", opt("folderDim"));
     layer.setOnClickListener(v -> dismiss());
     layer.setFocusableInTouchMode(true);
     a.desktop.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
@@ -607,25 +608,61 @@ final class Folders {
     bind(false);
     if (!horizontal && start > 0) grid.setSelection(Math.min(start, keys.size() - 1));
     int mode = opt("folderMotion");
-    if (animate && mode != 3 && a.ms(200) > 0) {
-      layer.setAlpha(0);
-      layer.animate().alpha(1).setDuration(a.ms(120)).start();
-      if (mode == 0) {
-        window.setTranslationX(dx);
-        window.setTranslationY(dy);
-        window.setScaleX(.27f);
-        window.setScaleY(.27f);
-      } else if (mode == 2) window.setTranslationY(a.dp(42));
-      window
-          .animate()
-          .translationX(0)
-          .translationY(0)
-          .scaleX(1)
-          .scaleY(1)
-          .setDuration(a.ms(200))
-          .setInterpolator(new PathInterpolator(.2f, 0, 0, 1))
-          .start();
+    transitionProgress = 0f;
+    applyFolderMotion(0f, mode);
+    if (animate && mode != 3 && a.ms(200) > 0) animateFolder(1f, 200, mode, null);
+    else {
+      transitionProgress = 1f;
+      applyFolderMotion(1f, mode);
     }
+  }
+
+  void applyFolderMotion(float value, int mode) {
+    float t = Math.max(0f, Math.min(1f, value));
+    transitionProgress = t;
+    if (layer != null) layer.setAlpha(t);
+    if (window == null) return;
+    if (mode == 0) {
+      window.setTranslationX(dx * (1f - t));
+      window.setTranslationY(dy * (1f - t));
+      float scale = .27f + .73f * t;
+      window.setScaleX(scale);
+      window.setScaleY(scale);
+    } else if (mode == 2) {
+      window.setTranslationX(0f);
+      window.setTranslationY(a.dp(42) * (1f - t));
+      window.setScaleX(1f);
+      window.setScaleY(1f);
+    } else {
+      window.setTranslationX(0f);
+      window.setTranslationY(0f);
+      window.setScaleX(1f);
+      window.setScaleY(1f);
+    }
+  }
+
+  void animateFolder(float destination, int duration, int mode, Runnable end) {
+    float from = transition != null && transition.isRunning() ? transition.value() : transitionProgress;
+    float velocity = transition != null && transition.isRunning() ? transition.velocity() : 0f;
+    if (transition != null) transition.cancel();
+    transition = null;
+    if (a.ms(duration) == 0 || mode == 3) {
+      applyFolderMotion(destination, mode);
+      if (end != null) end.run();
+      return;
+    }
+    transition = a.fme.spring(
+        from,
+        destination,
+        velocity,
+        a.performance.springStiffness(),
+        a.performance.springDamping(),
+        value -> applyFolderMotion(value, mode),
+        () -> {
+          transition = null;
+          applyFolderMotion(destination, mode);
+          if (end != null) end.run();
+        });
   }
 
   void step(int direction) {
@@ -634,7 +671,7 @@ final class Folders {
     bind(false);
     grid.setTranslationX(a.dp(direction * 32));
     grid.setAlpha(.4f);
-    grid.animate().translationX(0).alpha(1).setDuration(a.ms(160)).start();
+    a.fme.to(grid, 1f, 0f, grid.getTranslationY(), 1f, 1f);
   }
 
   final class MemberGrid extends GridView {
@@ -819,11 +856,11 @@ final class Folders {
     if (guide != null) guide.grid.setForeground(null);
     if (ghost != null && layer != null) {
       layer.removeView(ghost);
-      window.animate().cancel();
+      a.fme.cancel(window);
       window.setAlpha(1);
       window.setScaleX(1);
       window.setScaleY(1);
-      layer.setBackgroundColor(alpha(Color.BLACK, opt("folderDim")));
+      FlowEffects.panel(a, layer, a.ui.scrim, "folder", opt("folderDim"));
       for (int i = 0; i < grid.getChildCount(); i++) grid.getChildAt(i).setAlpha(1);
     }
     ghost = null;
@@ -896,7 +933,7 @@ final class Folders {
       outside = true;
       if (highlight != null) highlight.setForeground(null);
       layer.setBackgroundColor(0);
-      window.animate().alpha(0).scaleX(.86f).scaleY(.86f).setDuration(a.ms(120)).start();
+      a.fme.to(window, 0f, window.getTranslationX(), window.getTranslationY(), .86f, .86f);
       a.pulse(HOLD);
     }
     if (outside) {
@@ -959,48 +996,37 @@ final class Folders {
     return true;
   }
 
+  void refreshSurface() {
+    if (layer != null) FlowEffects.panel(a, layer, a.ui.scrim, "folder", opt("folderDim"));
+  }
+
   void dismiss() {
     if (!showing() || closing) return;
-    if (opt("folderMotion") == 3 || a.ms(150) == 0) {
+    int mode = opt("folderMotion");
+    if (mode == 3 || a.ms(150) == 0) {
       hide();
       return;
     }
     closing = true;
-    window.animate().cancel();
-    layer.animate().cancel();
-    if (opt("folderMotion") == 0)
-      window
-          .animate()
-          .scaleX(.32f)
-          .scaleY(.32f)
-          .translationX(dx)
-          .translationY(dy)
-          .setInterpolator(new PathInterpolator(.42f, 0, .8f, 1))
-          .setDuration(a.ms(145))
-          .start();
-    else if (opt("folderMotion") == 2)
-      window.animate().translationY(a.dp(36)).setDuration(a.ms(140)).start();
     FrameLayout old = layer;
-    layer
-        .animate()
-        .alpha(0)
-        .setDuration(a.ms(150))
-        .withEndAction(
-            () -> {
-              if (old == layer) hide();
-            })
-        .start();
+    animateFolder(0f, 150, mode, () -> {
+      if (old == layer) hide();
+    });
   }
 
   void hide() {
     if (layer == null) return;
+    if (transition != null) transition.cancel();
+    transition = null;
+    transitionProgress = 1f;
     clearDrag();
     if (opt("folderRemember") != 0) positions.put(id, position());
     else positions.remove(id);
     FrameLayout old = layer;
     layer = null;
-    old.animate().cancel();
-    window.animate().cancel();
+    FlowEffects.setBackdropOwner(a, "folder", false);
+    a.fme.cancel(old);
+    a.fme.cancel(window);
     a.root.removeView(old);
     a.desktop.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
     closing = false;

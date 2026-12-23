@@ -60,6 +60,11 @@ final class WidgetFrame extends FrameLayout {
     }
   }
 
+  /** Detach the provider view before its stable-ID wrapper is discarded or moved. */
+  void detachContent() {
+    if (content.getParent() == this) removeView(content);
+  }
+
   // A search field keeps its touch height even in a tall grid allocation.
   // Only the outer selection frame follows a vertical resize.
   @Override

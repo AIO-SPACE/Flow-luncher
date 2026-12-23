@@ -267,7 +267,8 @@ final class Studio {
     a.main.removeCallbacks(updateFilter);
     a.keyboard(scene, false);
     a.root.removeView(scene);
-    a.desktop.animate().cancel();
+    FlowEffects.setBackdropOwner(a, "studio", false);
+    a.fme.cancel(a.desktop);
     a.desktop.setScaleX(1);
     a.desktop.setScaleY(1);
     a.desktop.setTranslationY(0);
@@ -302,6 +303,7 @@ final class Studio {
     entries = new ArrayList<>();
     catalog = new JSONArray();
     scene = new FrameLayout(a);
+    FlowEffects.setBackdropOwner(a, "studio", FlowEffects.blurRequested(a));
     scene.setClickable(true);
     scene.setFocusableInTouchMode(true);
     scene.setOnClickListener(v -> hide());
@@ -315,7 +317,7 @@ final class Studio {
     if (!full) overview();
     sheet = a.line(true);
     sheet.setGravity(Gravity.TOP);
-    sheet.setBackground(ui.corners(a.bg, 28, 0));
+    sheet.setBackground(ui.corners(FlowEffects.surfaceColor(a, a.bg), 28, 0));
     sheet.setClickable(true);
     sheet.setFocusableInTouchMode(true);
     scene.addView(sheet, new FrameLayout.LayoutParams(F, F, Gravity.BOTTOM));
@@ -381,14 +383,8 @@ final class Studio {
       View v = a.desktop.getChildAt(i);
       if (v != a.pageSlot) v.setAlpha(0);
     }
-    a.desktop
-        .animate()
-        .scaleX(scale)
-        .scaleY(scale)
-        .translationY(top - scale * a.pageSlot.getTop())
-        .setDuration(a.ms(210))
-        .setInterpolator(new android.view.animation.PathInterpolator(.2f, 0, 0, 1))
-        .start();
+    a.fme.to(a.desktop, a.desktop.getAlpha(), a.desktop.getTranslationX(),
+        top - scale * a.pageSlot.getTop(), scale, scale);
     peek = new FrameLayout(a);
     FrameLayout.LayoutParams safe = new FrameLayout.LayoutParams(F, F);
     safe.bottomMargin = a.root.getPaddingBottom();
@@ -547,7 +543,7 @@ final class Studio {
     bottom.bottomMargin = a.dp(small ? 0 : 4);
     peek.addView(actions, bottom);
     peek.setAlpha(0);
-    peek.animate().alpha(1f).setStartDelay(a.ms(55)).setDuration(a.ms(150)).start();
+    a.fme.to(peek, 1f, peek.getTranslationX(), peek.getTranslationY(), 1f, 1f);
   }
 
   void openSheet() {
@@ -555,7 +551,7 @@ final class Studio {
     sheet.removeAllViews();
     if (peek != null) peek.setVisibility(View.INVISIBLE);
     sheet.setTranslationY(a.dp(68));
-    sheet.animate().translationY(0).setDuration(a.ms(205)).start();
+    a.fme.to(sheet, sheet.getAlpha(), sheet.getTranslationX(), 0f, sheet.getScaleX(), sheet.getScaleY());
     View handle = ui.handle();
     handle.setContentDescription("Close widgets");
     handle.setOnClickListener(v -> back());
@@ -590,7 +586,7 @@ final class Studio {
     expanded = false;
     generation++;
     a.root.setBackgroundColor(alpha(Color.BLACK, Math.max(22, a.n("dim"))));
-    sheet.animate().cancel();
+    a.fme.cancel(sheet);
     sheet.setVisibility(View.GONE);
     sheet.removeAllViews();
     peek.setVisibility(View.VISIBLE);
@@ -725,8 +721,8 @@ final class Studio {
       for (Entry entry : entries) catalog.put(entry.item());
       populate();
     }
+    // Provider discovery is lazy: the next explicit widget-catalog opening invokes warm().
     if (expanded && open) warm();
-    else a.main.postDelayed(this::warm, 180);
   }
 
   // Reuse package metadata across openings. The worker only publishes a

@@ -70,14 +70,36 @@ final class Widgets {
   }
 
   void packageRemoved(String pkg, UserHandle user) {
-    views
-        .values()
-        .removeIf(
-            v -> {
-              AppWidgetProviderInfo info = v.getAppWidgetInfo();
-              return info == null
-                  || (info.provider.getPackageName().equals(pkg) && info.getProfile().equals(user));
-            });
+    // The views map contains only widgets mounted on the currently rendered pages. Query the
+    // host's complete ID set so widgets on other pages are released as well.
+    for (int widgetId : host.getAppWidgetIds()) {
+      AppWidgetProviderInfo info;
+      try {
+        info = wm.getAppWidgetInfo(widgetId);
+      } catch (RuntimeException ex) {
+        continue;
+      }
+      boolean matches =
+          info != null
+              && info.provider != null
+              && info.provider.getPackageName().equals(pkg)
+              && user.equals(info.getProfile());
+      // Some Android builds clear provider metadata before delivering the package callback.
+      // In that case, the persisted item/provider pair is the remaining ownership record.
+      if (info == null && !matches) {
+        JSONArray items = a.state == null ? null : a.state.optJSONArray("items");
+        for (int i = 0; items != null && i < items.length(); i++) {
+          JSONObject item = items.optJSONObject(i);
+          if (item != null
+              && item.optString("key").equals("!widget:" + widgetId)
+              && item.optString("provider").startsWith(pkg + "/")) {
+            matches = true;
+            break;
+          }
+        }
+      }
+      if (matches) release(widgetId);
+    }
   }
 
   void release(int id) {

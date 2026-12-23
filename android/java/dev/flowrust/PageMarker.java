@@ -1,6 +1,5 @@
 package dev.flowrust;
 
-import android.animation.ValueAnimator;
 import android.graphics.*;
 import android.view.*;
 
@@ -14,7 +13,7 @@ final class PageMarker extends View {
   float active, t;
   int from, to;
   String position;
-  ValueAnimator fade;
+  FlowMotion.Spring fade;
   final Runnable rest = () -> setMix(0);
 
   PageMarker(Home h) {
@@ -55,21 +54,33 @@ final class PageMarker extends View {
 
   void setMix(float target) {
     if (style == 0 || mode == 1 || !arrow) return;
-    if (fade != null) fade.cancel();
     int duration = a.ms(135);
-    if (duration == 0) {
+    if (duration == 0 || a.fme == null) {
+      if (fade != null) fade.cancel();
+      fade = null;
       active = target;
       invalidate();
       return;
     }
-    fade = ValueAnimator.ofFloat(active, target);
-    fade.setDuration(duration);
-    fade.addUpdateListener(
-        v -> {
-          active = (float) v.getAnimatedValue();
-          invalidate();
-        });
-    fade.start();
+    if (fade != null && fade.isRunning()) {
+      // Direction changes preserve the current spring velocity rather than restarting a tween.
+      fade.retarget(target);
+      return;
+    }
+    float stiffness = a.performance == null ? 260f : a.performance.springStiffness();
+    float damping = a.performance == null ? .92f : a.performance.springDamping();
+    fade =
+        a.fme.spring(
+            active,
+            target,
+            0f,
+            stiffness,
+            damping,
+            value -> {
+              active = Math.max(0f, Math.min(1f, value));
+              invalidate();
+            },
+            () -> fade = null);
   }
 
   void start() {
@@ -97,6 +108,7 @@ final class PageMarker extends View {
   protected void onDetachedFromWindow() {
     removeCallbacks(rest);
     if (fade != null) fade.cancel();
+    fade = null;
     super.onDetachedFromWindow();
   }
 

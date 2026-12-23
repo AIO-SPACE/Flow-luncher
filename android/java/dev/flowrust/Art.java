@@ -46,6 +46,14 @@ final class Art {
     packRes = null;
   }
 
+  /** Release decoded bitmaps without discarding the selected icon-pack index. */
+  void trim() {
+    epoch++;
+    queue.clear();
+    pending.clear();
+    cache.evictAll();
+  }
+
   void sync() {
     String want = a.state.optString("pack");
     if (want.equals(pack)) return;
@@ -381,10 +389,10 @@ final class Art {
       if (tile.getChildAt(0) instanceof FrameLayout
           && ((FrameLayout) tile.getChildAt(0)).getChildCount() == 1) {
         FrameLayout block = (FrameLayout) tile.getChildAt(0);
-        block.animate().cancel();
+        a.fme.cancel(block);
         block.setScaleX(1);
         block.setScaleY(1);
-        tile.animate().cancel();
+        a.fme.cancel(tile);
         tile.setAlpha(1);
         tile.setScaleX(1);
         tile.setScaleY(1);

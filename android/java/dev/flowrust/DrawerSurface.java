@@ -4,7 +4,6 @@ import static dev.flowrust.Home.*;
 
 import android.graphics.Rect;
 import android.view.*;
-import android.view.animation.DecelerateInterpolator;
 import android.widget.*;
 
 // Own the pointer stream across search, tabs, empty space and the grid.
@@ -15,6 +14,7 @@ final class DrawerSurface extends LinearLayout {
   float x, y, top, amount;
   boolean pulling, ignored, overList, two;
   VelocityTracker tracker;
+  FlowMotion.Spring settle;
 
   DrawerSurface(Drawer drawer) {
     super(drawer.a);
@@ -24,7 +24,7 @@ final class DrawerSurface extends LinearLayout {
     setClickable(true);
     setFocusableInTouchMode(true);
     setGravity(Gravity.TOP);
-    setBackgroundColor(alpha(a.ui.drawer, a.n("opacity")));
+    FlowEffects.panel(a, this, a.ui.drawer, "drawer", 100);
   }
 
   boolean hit(View v, MotionEvent e) {
@@ -39,6 +39,10 @@ final class DrawerSurface extends LinearLayout {
     int type = e.getActionMasked();
     if (!d.open || d.panel != this) return true;
     if (type == MotionEvent.ACTION_DOWN) {
+      if (settle != null) {
+        settle.cancel();
+        settle = null;
+      }
       x = e.getRawX();
       y = top = e.getRawY();
       amount = 0;
@@ -58,13 +62,15 @@ final class DrawerSurface extends LinearLayout {
       if (!pulling) {
         if (Math.abs(dx) > a.dp(14) && Math.abs(dx) > Math.abs(dy) * 1.2f) ignored = true;
         if (overList && d.grid != null && d.grid.canScrollVertically(-1)) top = e.getRawY();
-        else if (!ignored && e.getRawY() - top > a.dp(10) && dy > Math.abs(dx) * 1.1f) {
+        else if (!ignored
+            && e.getRawY() - top > a.dp(10) / Math.max(.6f, Math.min(1.6f, a.n("gestureSensitivity") / 100f))
+            && dy > Math.abs(dx) * 1.1f) {
           pulling = true;
           MotionEvent cancel = MotionEvent.obtain(e);
           cancel.setAction(MotionEvent.ACTION_CANCEL);
           super.dispatchTouchEvent(cancel);
           cancel.recycle();
-          animate().cancel();
+          a.fme.cancel(this);
           setScaleX(1);
           setScaleY(1);
           setAlpha(1);
@@ -72,9 +78,10 @@ final class DrawerSurface extends LinearLayout {
       }
       if (pulling) {
         amount = Math.max(0, e.getRawY() - top);
+        float intensity = Math.max(0f, Math.min(2f, a.n("overscrollIntensity") / 100f));
         if (!a.on("reduce") && a.n("drawerMotion") != 3) {
-          setTranslationY(.88f * Math.max(0, amount - a.dp(8)));
-          setAlpha(1 - Math.min(.45f, amount / Math.max(1, getHeight()) * .72f));
+          setTranslationY(.88f * intensity * Math.max(0, amount - a.dp(8)));
+          setAlpha(1 - Math.min(.45f * intensity, amount / Math.max(1, getHeight()) * .72f * intensity));
         }
       }
     }
@@ -102,12 +109,29 @@ final class DrawerSurface extends LinearLayout {
                     .optBoolean("close");
         if (close && !(two && a.on("pull"))) d.dismiss();
         else {
-          animate()
-              .translationY(0)
-              .alpha(1)
-              .setInterpolator(new DecelerateInterpolator(2))
-              .setDuration(a.ms(170))
-              .start();
+          if (a.ms(170) == 0) {
+            setTranslationY(0);
+            setAlpha(1);
+          } else {
+            float intensity = Math.max(0f, Math.min(2f, a.n("overscrollIntensity") / 100f));
+            float release = speed * getResources().getDisplayMetrics().density * .88f * intensity;
+            float from = getTranslationY();
+            settle = a.fme.spring(
+                from,
+                0f,
+                release,
+                a.performance.springStiffness(),
+                a.performance.springDamping(),
+                value -> {
+                  setTranslationY(value);
+                  setAlpha(1 - Math.min(.45f * intensity, Math.max(0f, value) / Math.max(1, getHeight()) * .72f * intensity));
+                },
+                () -> {
+                  settle = null;
+                  setTranslationY(0);
+                  setAlpha(1);
+                });
+          }
           if (close) a.finder.show();
         }
         return true;

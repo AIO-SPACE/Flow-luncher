@@ -61,6 +61,10 @@ final class Touch {
     this.a = a;
   }
 
+  float sensitivity() {
+    return Math.max(60f, Math.min(160f, a.n("gestureSensitivity"))) / 100f;
+  }
+
   boolean event(MotionEvent e) {
     if (dragging) return false;
     float xx = e.getRawX(), yy = e.getRawY(), dx = xx - x, dy = yy - y;
@@ -77,7 +81,8 @@ final class Touch {
             && !multi
             && !consumed
             && (a.motion.tracking
-                || Math.abs(dx) > a.dp(10) && Math.abs(dx) > Math.abs(dy) * 1.18f))
+                || Math.abs(dx) > a.dp(10) / sensitivity()
+                    && Math.abs(dx) > Math.abs(dy) * 1.18f))
           return a.motion.drag(e, dx, hot, start == null ? "" : start.optString("key"));
         break;
       case MotionEvent.ACTION_DOWN:
@@ -111,11 +116,11 @@ final class Touch {
                       "multi",
                       true,
                       "turn",
-                      Math.round(angle(e) - angle),
+                      Math.round((angle(e) - angle) * sensitivity()),
                       "span",
-                      dip(distance(e) - dist),
+                      Math.round(dip(distance(e) - dist) * sensitivity()),
                       "dy",
-                      dip((e.getY(0) + e.getY(1)) / 2 - midY))
+                      Math.round(dip((e.getY(0) + e.getY(1)) / 2 - midY) * sensitivity()))
                   .optString("gesture");
           if (!key.isEmpty()) a.gesture(key, "");
           consumed = true;
@@ -126,7 +131,15 @@ final class Touch {
         if (ignore) return false;
         if (multi || consumed) return true;
         String direction =
-            a.call("op", "motion", "dx", dip(dx), "dy", dip(dy), "twice", twice)
+            a.call(
+                    "op",
+                    "motion",
+                    "dx",
+                    Math.round(dip(dx) * sensitivity()),
+                    "dy",
+                    Math.round(dip(dy) * sensitivity()),
+                    "twice",
+                    twice)
                 .optString("gesture");
         if (!direction.isEmpty() && !direction.equals("double")) {
           last = 0;
@@ -187,7 +200,7 @@ final class Touch {
         switch (e.getActionMasked()) {
           case MotionEvent.ACTION_DOWN:
             if (a.on("tapPop") && a.ms(80) > 0)
-              v.animate().scaleX(.94f).scaleY(.94f).setDuration(a.ms(80)).start();
+              a.fme.scale(v, .94f, .94f);
             armed = false;
             downX = Math.round(e.getRawX());
             downY = Math.round(e.getRawY());
@@ -198,9 +211,7 @@ final class Touch {
                 || dragging
                 || Math.hypot(e.getRawX() - downX, e.getRawY() - downY) < a.dp(14)) break;
             armed = false;
-            v.animate().cancel();
-            v.setScaleX(1);
-            v.setScaleY(1);
+            a.fme.scale(v, 1f, 1f);
             a.quick.hide();
             v.setPressed(false);
             if (item != null) {
@@ -216,7 +227,7 @@ final class Touch {
           case MotionEvent.ACTION_UP:
           case MotionEvent.ACTION_CANCEL:
           case MotionEvent.ACTION_POINTER_DOWN:
-            if (a.on("tapPop")) v.animate().scaleX(1).scaleY(1).setDuration(a.ms(112)).start();
+            if (a.on("tapPop")) a.fme.scale(v, 1f, 1f);
             armed = false;
             break;
         }
@@ -342,9 +353,7 @@ final class Touch {
         a.main.post(
             () -> {
               if (same) a.panels.item(it);
-              else
-                a.change(
-                    "op", "move", "id", it.optInt("id"), "x", tx, "y", ty, "page", target.which);
+              else a.moveDelta(it.optInt("id"), target.which, tx, ty);
             });
     }
     return true;

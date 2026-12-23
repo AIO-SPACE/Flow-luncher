@@ -7,7 +7,6 @@ import android.graphics.*;
 import android.graphics.drawable.*;
 import android.text.TextUtils;
 import android.view.*;
-import android.view.animation.DecelerateInterpolator;
 import android.widget.*;
 import java.util.List;
 import java.util.function.IntConsumer;
@@ -18,6 +17,7 @@ final class QuickMenu {
   FrameLayout layer;
   View behind;
   int prior;
+  FlowMotion.Spring transition;
 
   QuickMenu(Home host) {
     a = host;
@@ -29,7 +29,10 @@ final class QuickMenu {
 
   void hide() {
     if (layer == null) return;
+    if (transition != null) transition.cancel();
+    transition = null;
     a.root.removeView(layer);
+    FlowEffects.setBackdropOwner(a, "quickMenu", false);
     layer = null;
     if (behind != null) behind.setImportantForAccessibility(prior);
     behind = null;
@@ -89,6 +92,8 @@ final class QuickMenu {
     int y = below ? Math.min(height - margin - h, bot + tip) : Math.max(margin, top - h - tip);
     int px = Math.max(x + a.dp(19), Math.min(x + w - a.dp(19), mid));
     layer = new FrameLayout(a);
+    FlowEffects.setBackdropOwner(
+        a, "quickMenu", a.n("surfaceMode") == 2 && a.performance != null && a.performance.allowBlur());
     layer.setOnClickListener(v -> hide());
     layer.setFocusableInTouchMode(true);
     behind =
@@ -103,16 +108,17 @@ final class QuickMenu {
     bounds.leftMargin = x;
     bounds.topMargin = below ? y - tip : y;
     layer.addView(menu, bounds);
+    int surfaceOpacity = a.n("surfaceMode") == 0 ? 100 : a.n("surfaceOpacity");
     View caret = new View(a);
     caret.setRotation(45);
-    caret.setBackground(a.shape(deep, 2));
+    caret.setBackground(a.shape(alpha(deep, surfaceOpacity), 2));
     FrameLayout.LayoutParams point =
         new FrameLayout.LayoutParams(a.dp(13), a.dp(13), Gravity.TOP | Gravity.LEFT);
     point.leftMargin = px - x - a.dp(6.5f);
     point.topMargin = (below ? tip : h) - a.dp(6.5f);
     menu.addView(caret, point);
     ScrollView list = new ScrollView(a);
-    list.setBackground(a.shape(deep, radius));
+    list.setBackground(a.shape(alpha(deep, surfaceOpacity), radius));
     list.setClipToOutline(true);
     FrameLayout.LayoutParams size = new FrameLayout.LayoutParams(w, h);
     if (below) size.topMargin = tip;
@@ -142,9 +148,9 @@ final class QuickMenu {
       option.setPadding(a.dp(16), 0, a.dp(11), 0);
       option.setBackground(
           new RippleDrawable(
-              ColorStateList.valueOf(0x3bffffff),
-              new ColorDrawable(i == selected ? 0x22ffffff : 0),
-              a.shape(Color.WHITE, 0)));
+              ColorStateList.valueOf(alpha(fg, 22)),
+              new ColorDrawable(i == selected ? alpha(fg, bright ? 12 : 14) : 0),
+              a.shape(deep, 0)));
       option.setFocusable(true);
       option.setOnClickListener(
           v -> {
@@ -188,13 +194,23 @@ final class QuickMenu {
       menu.setScaleX(.88f);
       menu.setScaleY(.82f);
       menu.setAlpha(.25f);
-      menu.animate()
-          .scaleX(1)
-          .scaleY(1)
-          .alpha(1)
-          .setInterpolator(new DecelerateInterpolator(2))
-          .setDuration(a.ms(155))
-          .start();
+      transition = a.fme.spring(
+          0f,
+          1f,
+          0f,
+          a.performance.springStiffness(),
+          a.performance.springDamping(),
+          value -> {
+            menu.setScaleX(.88f + .12f * value);
+            menu.setScaleY(.82f + .18f * value);
+            menu.setAlpha(.25f + .75f * value);
+          },
+          () -> {
+            transition = null;
+            menu.setScaleX(1f);
+            menu.setScaleY(1f);
+            menu.setAlpha(1f);
+          });
     }
   }
 }
